@@ -1,6 +1,7 @@
 // Config
 const BLUE_URL="https://dolarapi.com/v1/dolares/blue";
 const $=id=>document.getElementById(id);
+const choiceSync=new WeakMap();
 
 // Estado
 let gastos=[], settings={}, rates={}, methods=[];
@@ -74,7 +75,7 @@ async function init(){
   $("rentFechaCompra").value=todayISO();
 
   // Settings
-  $("defaultRateType").value=settings.defaultRateType;
+  setChoiceValue("defaultRateType",settings.defaultRateType);
   updateAlwaysVentaBtn();
   $("btnToggleAlwaysVenta").onclick=async()=>{
     if(await commit(data=>{data.settings.alwaysVentaDefault=!data.settings.alwaysVentaDefault;}, "btnToggleAlwaysVenta")&&!editingExpense){
@@ -86,7 +87,7 @@ async function init(){
     if(await commit(data=>{data.settings.defaultRateType=type;}, "defaultRateType")&&!editingExpense){
       applyDefaultRateType(); updatePreview();
     }
-    $("defaultRateType").value=settings.defaultRateType;
+    setChoiceValue("defaultRateType",settings.defaultRateType);
   };
 
   // Form listeners
@@ -151,6 +152,7 @@ async function init(){
   $("conversionDialog").oncancel=event=>{if($("btnCancelConversion").disabled) event.preventDefault();};
 
   // Inicial
+  initChoices();
   applyDefaultRateType();
   renderApp();
   showView("add");
@@ -191,7 +193,7 @@ function applySnapshot(next){
 }
 
 function renderApp(){
-  $("defaultRateType").value=settings.defaultRateType;
+  setChoiceValue("defaultRateType",settings.defaultRateType);
   updateAlwaysVentaBtn();
   renderCatDatalist();
   renderMethodsSelect();
@@ -229,7 +231,10 @@ function acceptSnapshot(next){
 async function commit(change,controlId,statusId){
   const control=controlId&&$(controlId);
   if(control?.disabled) return false;
-  if(control) control.disabled=true;
+  if(control){
+    control.disabled=true;
+    syncChoice(control);
+  }
   try{
     acceptSnapshot(await GastosStorage.update(change));
     return true;
@@ -239,7 +244,10 @@ async function commit(change,controlId,statusId){
     else showToast(message,"error");
     return false;
   }finally{
-    if(control) control.disabled=false;
+    if(control){
+      control.disabled=false;
+      syncChoice(control);
+    }
   }
 }
 
@@ -334,7 +342,144 @@ function renderRates(){
 
 // Settings
 function updateAlwaysVentaBtn(){ $("btnToggleAlwaysVenta").textContent=settings.alwaysVentaDefault?"✅ Siempre VENTA por defecto":"⬜ Siempre VENTA por defecto"; }
-function applyDefaultRateType(){ $("rateType").value=settings.alwaysVentaDefault?"venta":settings.defaultRateType; }
+function applyDefaultRateType(){ setChoiceValue("rateType",settings.alwaysVentaDefault?"venta":settings.defaultRateType); }
+
+// Selectores
+function syncChoice(select){
+  choiceSync.get(select)?.();
+}
+function setChoiceValue(id,value){
+  const select=$(id);
+  select.value=value;
+  syncChoice(select);
+}
+function chooseOption(select,option){
+  if(select.disabled||option.disabled||option.selected) return;
+  select.value=option.value;
+  select.dispatchEvent(new Event("input",{bubbles:true}));
+  select.dispatchEvent(new Event("change",{bubbles:true}));
+}
+function mountChoice(select,label,control,sync,focusCurrent){
+  choiceSync.set(select,sync);
+  select.addEventListener("input",sync);
+  select.addEventListener("change",sync);
+  new MutationObserver(sync).observe(select,{attributes:true,attributeFilter:["disabled"]});
+  label.addEventListener("click",event=>{
+    event.preventDefault();
+    focusCurrent();
+  });
+  select.after(control);
+  select.hidden=true;
+  sync();
+}
+function initChoices(){
+  document.querySelectorAll("select[data-choice]").forEach(select=>{
+    const label=select.labels[0];
+    if(!label) return;
+    if(!label.id) label.id=`${select.id}Label`;
+    if(select.dataset.choice==="segments") createChoiceSegments(select,label);
+    else if(select.dataset.choice==="picker") createMethodPicker(select,label);
+  });
+}
+function createChoiceSegments(select,label){
+  const group=document.createElement("div");
+  group.className="segmentedChoice";
+  group.setAttribute("role","group");
+  group.setAttribute("aria-labelledby",label.id);
+  const segments=Array.from(select.options,option=>{
+    const button=document.createElement("button");
+    button.type="button";
+    button.textContent=option.dataset.choiceLabel||option.label;
+    button.addEventListener("click",()=>chooseOption(select,option));
+    group.appendChild(button);
+    return {button,option};
+  });
+  let focusedBeforeDisable;
+  const sync=()=>{
+    if(select.disabled){
+      const focused=segments.find(({button})=>button===document.activeElement);
+      if(focused) focusedBeforeDisable=focused.button;
+    }
+    segments.forEach(({button,option})=>{
+      button.setAttribute("aria-pressed",String(option.selected));
+      button.disabled=select.disabled||option.disabled;
+    });
+    if(!select.disabled&&focusedBeforeDisable){
+      if(document.activeElement===document.body&&!focusedBeforeDisable.disabled&&group.getClientRects().length){
+        focusedBeforeDisable.focus();
+      }
+      focusedBeforeDisable=null;
+    }
+  };
+  const focusCurrent=()=>segments.find(({button,option})=>option.selected&&!button.disabled)?.button.focus();
+  mountChoice(select,label,group,sync,focusCurrent);
+}
+function createMethodPicker(select,label){
+  const dialog=$("methodPicker"), optionsList=$("methodOptions"), closeButton=$("btnCloseMethodPicker");
+  if(!optionsList||!closeButton||typeof dialog?.showModal!=="function") return;
+
+  const trigger=document.createElement("button"), valueLabel=document.createElement("span");
+  trigger.type="button";
+  trigger.className="methodPickerTrigger";
+  valueLabel.id=`${select.id}ChoiceValue`;
+  trigger.appendChild(valueLabel);
+  trigger.setAttribute("aria-labelledby",`${label.id} ${valueLabel.id}`);
+  trigger.setAttribute("aria-haspopup","dialog");
+  trigger.setAttribute("aria-controls",dialog.id);
+  trigger.setAttribute("aria-expanded","false");
+  let buttons=[];
+  const sync=()=>{
+    const option=select.selectedOptions[0];
+    valueLabel.textContent=option?.value?option.label:"Elegir método";
+    trigger.disabled=select.disabled;
+    if(!dialog.open) return;
+
+    const options=Array.from(select.options);
+    const previousFocus=buttons.find(button=>button===document.activeElement)?.value;
+    const optionLabel=option=>option.value?option.label:"Sin método";
+    if(buttons.length!==options.length||options.some((option,index)=>buttons[index].value!==option.value||buttons[index].textContent!==optionLabel(option))){
+      buttons=options.map(option=>{
+        const button=document.createElement("button");
+        button.type="button";
+        button.className="methodOption";
+        button.value=option.value;
+        button.textContent=optionLabel(option);
+        button.addEventListener("click",()=>{
+          const current=Array.from(select.options).find(option=>option.value===button.value);
+          if(!current||select.disabled||current.disabled) return;
+          chooseOption(select,current);
+          dialog.close();
+        });
+        return button;
+      });
+      optionsList.replaceChildren(...buttons);
+    }
+    buttons.forEach((button,index)=>{
+      const choice=options[index];
+      button.disabled=select.disabled||choice.disabled;
+      button.setAttribute("aria-pressed",String(choice.selected));
+      button.classList.toggle("is-current",choice.selected);
+    });
+    if(previousFocus!==undefined&&!optionsList.contains(document.activeElement)){
+      (buttons.find(button=>button.value===previousFocus&&!button.disabled)||
+        optionsList.querySelector(".is-current:not(:disabled)")||closeButton).focus();
+    }
+  };
+  trigger.addEventListener("click",()=>{
+    if(dialog.open) return;
+    dialog.showModal();
+    trigger.setAttribute("aria-expanded","true");
+    sync();
+    (optionsList.querySelector(".is-current:not(:disabled)")||closeButton).focus();
+  });
+  closeButton.addEventListener("click",()=>dialog.close());
+  dialog.addEventListener("close",()=>{
+    if(dialog.open) return;
+    trigger.setAttribute("aria-expanded","false");
+    trigger.focus();
+  });
+  mountChoice(select,label,trigger,sync,()=>trigger.focus());
+}
 
 // Methods
 function renderMethodsSelect(){
@@ -345,6 +490,7 @@ function renderMethodsSelect(){
     sel.add(new Option(editingExpense.method,editingExpense.method));
   }
   if(methods.includes(selected)||selected===editingExpense?.method) sel.value=selected;
+  syncChoice(sel);
 }
 function methodIsUsed(name){return gastos.some(g=>(g.method||"")===name);}
 function renderMethodsManager(){
@@ -375,8 +521,10 @@ async function addMethodFromUI(){
 
 // Gastos
 function resetFormKeepPrefs(){
-  $("amount").value=""; $("category").value=""; $("method").value=""; $("note").value="";
-  $("currency").value="ARS"; $("date").value=todayISO(); applyDefaultRateType(); updatePreview();
+  $("amount").value=""; $("category").value=""; $("note").value="";
+  setChoiceValue("method","");
+  setChoiceValue("currency","ARS");
+  $("date").value=todayISO(); applyDefaultRateType(); updatePreview();
 }
 function resetExpense(){
   expenseFormRevision++;
@@ -464,11 +612,13 @@ function editGasto(id){
   editingExpense=g; clearExpenseSaved();
   $("btnCancelExpense").hidden=false;
   renderMethodsSelect();
-  $("date").value=g.date; $("currency").value=g.currency; $("amount").value=g.amount;
-  $("category").value=g.category; $("method").value=g.method||""; $("note").value=g.note||"";
+  $("date").value=g.date; $("amount").value=g.amount;
+  $("category").value=g.category; $("note").value=g.note||"";
+  setChoiceValue("currency",g.currency);
+  setChoiceValue("method",g.method||"");
   const type=g.frozen?.usado_tipo==="compra"||((!g.frozen||isManualQuote(g.frozen))&&g.rateType==="compra")?"compra":"venta";
-  $("rateType").value=type;
   $("rateType").disabled=isManualQuote(g.frozen);
+  setChoiceValue("rateType",type);
   showView("add"); updatePreview();
 }
 function deleteGasto(id){
@@ -890,7 +1040,8 @@ function renderIngresosList(){
 function editIngreso(id){
   const ing=ingresos.find(x=>x.id===id);if(!ing)return;
   editingIncome=ing;
-  $("ingresoDate").value=ing.date;$("ingresoCurrency").value=ing.currency||"ARS";$("ingresoAmount").value=ing.amount;$("ingresoDesc").value=ing.description;
+  $("ingresoDate").value=ing.date;$("ingresoAmount").value=ing.amount;$("ingresoDesc").value=ing.description;
+  setChoiceValue("ingresoCurrency",ing.currency||"ARS");
   $("btnSaveIngreso").textContent="Actualizar ingreso";
   $("btnCancelIngreso").hidden=false;
   $("ingresoDesc").focus();
@@ -899,7 +1050,7 @@ function resetIncome(cancelled=false){
   editingIncome=null;
   if(cancelled){
     $("ingresoDate").value=todayISO();
-    $("ingresoCurrency").value="ARS";
+    setChoiceValue("ingresoCurrency","ARS");
   }
   $("ingresoAmount").value="";
   $("ingresoDesc").value="";
@@ -972,7 +1123,7 @@ function startVenta(id){
   if(!sellingItem) return;
   $("rentVentaNombre").textContent=sellingItem.nombre;
   $("rentFechaVenta").value=todayISO();
-  $("rentVentaCurrency").value="ARS";
+  setChoiceValue("rentVentaCurrency","ARS");
   $("rentPrecioVenta").value="";
   $("rentVentaPanel").style.display="block";
   const reducedMotion=window.matchMedia("(prefers-reduced-motion: reduce)").matches;
