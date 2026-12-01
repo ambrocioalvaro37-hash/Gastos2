@@ -67,7 +67,7 @@ async function init(){
   setChoiceValue("date",todayISO());
   setChoiceValue("filterMonth",monthISO(new Date()));
   setChoiceValue("eventDate",todayISO());
-  $("eventTime").value=getCurrentTime();
+  setChoiceValue("eventTime",getCurrentTime());
   setChoiceValue("ingresoDate",todayISO());
   setChoiceValue("filterEventMonth",monthISO(new Date()));
   setChoiceValue("filterIngresoMonth",monthISO(new Date()));
@@ -154,6 +154,7 @@ async function init(){
   // Inicial
   initChoices();
   initDatePicker();
+  initTimePicker();
   applyDefaultRateType();
   renderApp();
   showView("add");
@@ -645,6 +646,72 @@ function initDatePicker(){
     mountChoice(input,label,trigger,sync,()=>trigger.focus());
     if(input.id==="manualRateDate") input.required=false;
   }
+}
+
+function initTimePicker(){
+  const dialog=$("timePicker"), input=$("eventTime");
+  if(typeof dialog?.showModal!=="function"||!input.labels.length) return;
+
+  const label=input.labels[0], close=$("btnCloseTimePicker");
+  const hour=$("timePickerHour"), minute=$("timePickerMinute"), status=$("timePickerStatus");
+  const trigger=document.createElement("button"), value=document.createElement("span");
+  trigger.type="button";
+  trigger.className="timePickerTrigger";
+  value.id="eventTimeChoiceValue";
+  trigger.append(value);
+  trigger.setAttribute("aria-labelledby",`${label.id} ${value.id}`);
+  trigger.setAttribute("aria-haspopup","dialog");
+  trigger.setAttribute("aria-controls",dialog.id);
+  trigger.setAttribute("aria-expanded","false");
+
+  function sync(){
+    value.textContent=input.value?input.value.slice(0,5):"Sin hora";
+    trigger.disabled=input.disabled;
+  }
+  function clearError(){
+    status.textContent="";
+    hour.removeAttribute("aria-invalid");
+    minute.removeAttribute("aria-invalid");
+  }
+  function apply(selected){
+    chooseValue(input,selected);
+    dialog.close();
+  }
+  trigger.onclick=()=>{
+    if(dialog.open) return;
+    const [hours,minutes]=(input.value||getCurrentTime()).split(":");
+    hour.value=hours;
+    minute.value=minutes;
+    clearError();
+    dialog.showModal();
+    trigger.setAttribute("aria-expanded","true");
+    close.focus({preventScroll:true});
+  };
+  close.onclick=()=>dialog.close();
+  $("timePickerNow").onclick=()=>apply(getCurrentTime());
+  $("timePickerClear").onclick=()=>apply("");
+  hour.oninput=clearError;
+  minute.oninput=clearError;
+  $("timePickerForm").onsubmit=event=>{
+    event.preventDefault();
+    const fields=[[hour,23],[minute,59]];
+    for(const [field,max] of fields){
+      if(!/^\d{1,2}$/.test(field.value)||Number(field.value)>max){
+        field.setAttribute("aria-invalid","true");
+        status.textContent=field===hour?"Ingresá una hora entre 0 y 23.":"Ingresá minutos entre 0 y 59.";
+        field.focus();
+        return;
+      }
+    }
+    const selected=`${hour.value.padStart(2,"0")}:${minute.value.padStart(2,"0")}`;
+    apply(input.value.startsWith(`${selected}:`)?input.value:selected);
+  };
+  dialog.addEventListener("close",()=>{
+    if(dialog.open) return;
+    trigger.setAttribute("aria-expanded","false");
+    trigger.focus();
+  });
+  mountChoice(input,label,trigger,sync,()=>trigger.focus());
 }
 
 // Methods
@@ -1158,7 +1225,7 @@ function renderEventsList(){
 function editEvento(id){
   const e=eventos.find(x=>x.id===id);if(!e)return;
   editingEvent=e;
-  setChoiceValue("eventDate",e.date);$("eventTime").value=e.time||"";$("eventDescription").value=e.description;
+  setChoiceValue("eventDate",e.date);setChoiceValue("eventTime",e.time||"");$("eventDescription").value=e.description;
   $("btnSaveEvent").textContent="Actualizar evento";
   $("btnCancelEvent").hidden=false;
   $("eventDescription").focus();
@@ -1167,7 +1234,7 @@ function resetEvent(cancelled=false){
   editingEvent=null;
   if(cancelled){
     setChoiceValue("eventDate",todayISO());
-    $("eventTime").value=getCurrentTime();
+    setChoiceValue("eventTime",getCurrentTime());
   }
   $("eventDescription").value="";
   $("btnSaveEvent").textContent="Guardar evento";
@@ -1659,7 +1726,7 @@ function addSwipeNavigation(){
     // Los diálogos y los selectores manejan sus propios gestos.
     const target = e.target;
     if(document.querySelector("dialog[open]")||isFormEl(target)||
-      target?.closest?.("input, textarea, select, .actions, .datePickerTrigger, .segmentedChoice, .methodPickerTrigger")) return;
+      target?.closest?.("input, textarea, select, .actions, .datePickerTrigger, .timePickerTrigger, .segmentedChoice, .methodPickerTrigger")) return;
 
     const dt = Date.now() - startT;
     if(dt > MAX_TIME) return;
