@@ -1,22 +1,27 @@
 // Config
 const BLUE_URL="https://dolarapi.com/v1/dolares/blue";
-const STORE_KEY="gastos_app_v1", SETTINGS_KEY="gastos_settings_v1", RATES_KEY="gastos_rates_cache_v1", METHODS_KEY="gastos_methods_v1", EVENTS_KEY="eventos_v1", INGRESOS_KEY="ingresos_v1", FECHASIMP_KEY="fechas_importantes_v1", RENT_KEY="rentabilidad_v1";
 const $=id=>document.getElementById(id);
 
 // Estado
-let gastos=loadGastos(), settings=loadSettings(), rates=loadRatesCache(), methods=loadMethods(), editingId=null;
+let gastos=[], settings={}, rates={}, methods=[];
+let ratesOnline=false;
 let eventos=[], ingresos=[], fechasImp=[], rentabilidad=[];
-let rentVentaId=null;
+let snapshot=null, editingExpense=null, editingIncome=null, editingEvent=null, editingDate=null, sellingItem=null;
+let conversionDraft=null, backupDraft=null;
 let calCurrent=new Date(); calCurrent.setDate(1);
 let calSelectedISO=todayISO();
 let historyDayISO=null;
 let currentView="add";
+let expenseFormRevision=0, expenseSavedTimer, recentExpenseId=null, monthFlashTimer;
 
-function init(){
-  eventos=loadEventos();
-  ingresos=loadIngresos();
-  fechasImp=loadFechasImp();
-  rentabilidad=loadRentabilidad();
+async function init(){
+  $("btnLegacyBackup").onclick=exportLegacyBackup;
+  try{
+    applySnapshot(await GastosStorage.open());
+  }catch(error){
+    showStorageNotice(`No se pudo abrir el almacenamiento. ${error.message}`,true);
+    return;
+  }
   // Tabs
   $("tabAdd").onclick=()=>showView("add");
   $("tabList").onclick=()=>showView("list");
@@ -53,6 +58,8 @@ function init(){
   document.addEventListener("click",(e)=>{
     if(!e.target.closest("#bellWrap")) $("bellDropdown").classList.remove("open");
     if(!e.target.closest(".userMenuWrap")) $("userDropdown").classList.remove("open");
+    const conversion=e.target.closest("button[data-conversion]");
+    if(conversion) openConversion(conversion.dataset.conversion,conversion.dataset.record);
   });
 
   // Defaults
@@ -69,13 +76,27 @@ function init(){
   // Settings
   $("defaultRateType").value=settings.defaultRateType;
   updateAlwaysVentaBtn();
-  $("btnToggleAlwaysVenta").onclick=()=>{settings.alwaysVentaDefault=!settings.alwaysVentaDefault;saveSettings(settings);updateAlwaysVentaBtn();applyDefaultRateType();updatePreview();};
-  $("defaultRateType").onchange=()=>{settings.defaultRateType=$("defaultRateType").value;saveSettings(settings);applyDefaultRateType();updatePreview();};
+  $("btnToggleAlwaysVenta").onclick=async()=>{
+    if(await commit(data=>{data.settings.alwaysVentaDefault=!data.settings.alwaysVentaDefault;}, "btnToggleAlwaysVenta")&&!editingExpense){
+      applyDefaultRateType(); updatePreview();
+    }
+  };
+  $("defaultRateType").onchange=async()=>{
+    const type=$("defaultRateType").value;
+    if(await commit(data=>{data.settings.defaultRateType=type;}, "defaultRateType")&&!editingExpense){
+      applyDefaultRateType(); updatePreview();
+    }
+    $("defaultRateType").value=settings.defaultRateType;
+  };
 
   // Form listeners
-  ["currency","amount","category","method","rateType","note","date"].forEach(id=>{ $(id).addEventListener("input",updatePreview); $(id).addEventListener("change",updatePreview); });
+  ["currency","amount","category","method","rateType","note","date"].forEach(id=>{
+    $(id).addEventListener("input",onExpenseInput);
+    $(id).addEventListener("change",onExpenseInput);
+  });
 
   $("btnSave").onclick=onSave;
+  $("btnCancelExpense").onclick=resetExpense;
   $("btnExportCsv").onclick=exportCSV;
 
   // Historial filters
@@ -102,10 +123,13 @@ function init(){
   // Quitar filtro día en historial
   $("btnClearDayFilter").onclick=()=>{historyDayISO=null;renderList();};
   $("btnSaveEvent").onclick=onSaveEvent;
+  $("btnCancelEvent").onclick=()=>resetEvent(true);
   $("filterEventMonth").onchange=renderEventsList;
   $("btnSaveIngreso").onclick=onSaveIngreso;
+  $("btnCancelIngreso").onclick=()=>resetIncome(true);
   $("filterIngresoMonth").onchange=()=>{renderIngresosList();renderBalance();};
   $("btnSaveFechaImp").onclick=onSaveFechaImp;
+  $("btnCancelFechaImp").onclick=()=>resetImportantDate(true);
   $("btnSaveRent").onclick=onSaveRent;
   $("btnConfirmVenta").onclick=onConfirmVenta;
   $("btnCancelVenta").onclick=cancelVenta;
@@ -113,14 +137,66 @@ function init(){
   // Backup
   $("btnExportBackup").onclick=exportBackup;
   $("btnImportBackup").onclick=()=>$("inputImportBackup").click();
+  $("btnPreviousBackup").onclick=previewPreviousBackup;
   $("inputImportBackup").onchange=importBackup;
+  $("btnConfirmBackup").onclick=confirmBackup;
+  $("btnDownloadPrevious").onclick=()=>downloadBackup(backupDraft.backup,"previa-");
+  $("btnCancelBackup").onclick=()=>$("backupDialog").close();
+  $("backupDialog").onclose=()=>{if(!$("backupDialog").open) backupDraft=null;};
+  $("backupDialog").oncancel=event=>{if($("btnConfirmBackup").disabled) event.preventDefault();};
+  $("btnUseAvailableQuote").onclick=()=>completeConversion(conversionDraft?.quote,"btnUseAvailableQuote");
+  $("manualQuote").onsubmit=submitManualQuote;
+  $("btnCancelConversion").onclick=()=>$("conversionDialog").close();
+  $("conversionDialog").onclose=()=>{if(!$("conversionDialog").open) conversionDraft=null;};
+  $("conversionDialog").oncancel=event=>{if($("btnCancelConversion").disabled) event.preventDefault();};
 
   // Inicial
+  applyDefaultRateType();
+  renderApp();
+  showView("add");
+  addSwipeNavigation();
+  document.body.dataset.storage="ready";
+  GastosStorage.subscribe(syncStorage);
+  window.addEventListener("focus",syncStorage);
+  document.addEventListener("visibilitychange",()=>{if(!document.hidden) syncStorage();});
+  window.addEventListener("storage",checkLegacyStorage);
+  try{
+    if(snapshot.migratedLegacy&&!localStorage.getItem("gastos2_migration_notice")){
+      showStorageNotice("Actualizamos el almacenamiento. Recargá las otras pestañas que tuvieras abiertas con la versión anterior de Gastos2.");
+      localStorage.setItem("gastos2_migration_notice","1");
+    }
+  }catch{ /* El aviso no afecta al guardado en IndexedDB. */ }
+  checkLegacyStorage();
+  refreshRates().catch(()=>{});
+
+  setTimeout(checkFechasProximas, 600);
+}
+
+function normalizeRecord(collection,record){
+  if(collection==="gastos") return GastosFinance.normalizeExpense(record);
+  if(collection==="ingresos") return GastosFinance.normalizeIncome(record);
+  if(collection==="rentabilidad") return GastosFinance.normalizeRent(record);
+  return record;
+}
+
+function applySnapshot(next){
+  snapshot=next;
+  const data=next.data;
+  gastos=data.gastos.map(record=>normalizeRecord("gastos",record));
+  ingresos=data.ingresos.map(record=>normalizeRecord("ingresos",record));
+  rentabilidad=data.rentabilidad.map(record=>normalizeRecord("rentabilidad",record));
+  ({settings,methods,eventos,fechasImp}=data);
+  if(JSON.stringify(data.rates)!==JSON.stringify(rates)) ratesOnline=false;
+  rates=data.rates;
+}
+
+function renderApp(){
+  $("defaultRateType").value=settings.defaultRateType;
+  updateAlwaysVentaBtn();
   renderCatDatalist();
   renderMethodsSelect();
   renderMethodsManager();
   renderRates();
-  applyDefaultRateType();
   updatePreview();
   renderList();
   renderCalendar();
@@ -128,15 +204,71 @@ function init(){
   renderMonth();
   renderEventsList();
   renderIngresosList();
+  renderBalance();
   renderFechasImpList();
   renderRentabilidad();
-  showView("add");
-  addSwipeNavigation();
-
-  refreshRates().catch(()=>{});
-
   updateBellDot();
-  setTimeout(checkFechasProximas, 600);
+  if($("bellDropdown").classList.contains("open")) renderBellDropdown();
+  $("btnPreviousBackup").hidden=!snapshot.hasPrevious;
+}
+
+async function syncStorage(){
+  try{
+    acceptSnapshot(await GastosStorage.read());
+  }catch(error){
+    showStorageNotice(`No se pudieron leer los cambios. ${error.message}`);
+  }
+}
+
+function acceptSnapshot(next){
+  if(next.revision<=snapshot.revision) return;
+  applySnapshot(next);
+  renderApp();
+}
+
+async function commit(change,controlId,statusId){
+  const control=controlId&&$(controlId);
+  if(control?.disabled) return false;
+  if(control) control.disabled=true;
+  try{
+    acceptSnapshot(await GastosStorage.update(change));
+    return true;
+  }catch(error){
+    const message=error.message||"No se pudo guardar el cambio.";
+    if(statusId) $(statusId).textContent=message;
+    else showToast(message,"error");
+    return false;
+  }finally{
+    if(control) control.disabled=false;
+  }
+}
+
+function changeRecord(data,collection,previous,next){
+  const list=data[collection];
+  if(!previous){
+    list.unshift(next);
+    return;
+  }
+  const index=list.findIndex(record=>record.id===previous.id);
+  if(index<0||JSON.stringify(normalizeRecord(collection,list[index]))!==JSON.stringify(previous)){
+    throw new Error("El registro cambió en otra pestaña. Volvé a abrirlo para aplicar tus cambios.");
+  }
+  if(next) list[index]=next;
+  else list.splice(index,1);
+}
+
+function showStorageNotice(message,canExport=false){
+  $("storageNotice").hidden=false;
+  $("storageNoticeText").textContent=message;
+  $("btnLegacyBackup").hidden=!canExport;
+}
+
+async function checkLegacyStorage(){
+  try{
+    if(await GastosStorage.legacyChanged()){
+      showStorageNotice("Una pestaña con la versión anterior guardó datos. Exportá esos datos para revisarlos y recargá las otras pestañas de Gastos2.",true);
+    }
+  }catch(error){ console.warn(error); }
 }
 
 function showView(which){
@@ -152,7 +284,7 @@ function showView(which){
   $("viewRentabilidad").style.display=(which==="rentabilidad")?"block":"none";
   ["tabAdd","tabList","tabMonth","tabEvents","tabIngresos","tabRentabilidad"].forEach(id => $(id).classList.remove("active"));
   if (which === "add") $("tabAdd").classList.add("active");
-  if (which === "list") $("tabList").classList.add("active");
+  if (which === "list") {$("tabList").classList.add("active");highlightRecentExpense();}
   if (which === "month") $("tabMonth").classList.add("active");
   if (which === "events") $("tabEvents").classList.add("active");
   if (which === "ingresos") {$("tabIngresos").classList.add("active");renderBalance();}
@@ -163,47 +295,56 @@ function showView(which){
 
 // Rates
 async function refreshRates(){
+  const button=$("btnRefreshRates");
+  button.disabled=true;
   $("blueStatus").textContent="Estado: consultando…";
   try{
-    const res=await fetch(BLUE_URL,{cache:"no-store"});
+    const res=await fetch(BLUE_URL,{cache:"no-store",signal:AbortSignal.timeout(10000)});
     if(!res.ok) throw new Error("HTTP "+res.status);
     const data=await res.json();
-    rates={compra:Number(data.compra), venta:Number(data.venta), fechaActualizacion:data.fechaActualizacion, fetchedAt:new Date().toISOString()};
-    localStorage.setItem(RATES_KEY,JSON.stringify(rates));
-    renderRates(); $("blueStatus").textContent="Estado: OK (online)"; updatePreview();
-  }catch(e){
-    renderRates(); $("blueStatus").textContent="Estado: sin conexión (usando último guardado)";
+    const updated={compra:Number(data.compra), venta:Number(data.venta), fechaActualizacion:data.fechaActualizacion, fetchedAt:new Date().toISOString()};
+    if(!rateValue(updated.compra)||!rateValue(updated.venta)||
+      typeof updated.fechaActualizacion!=="string"||!rateDateLabel(updated.fechaActualizacion)) throw new Error("Cotización inválida");
+    acceptSnapshot(await GastosStorage.updateRates(updated));
+    ratesOnline=rates.compra===updated.compra&&rates.venta===updated.venta&&rates.fechaActualizacion===updated.fechaActualizacion;
+  }catch{
+    ratesOnline=false;
+  }finally{
+    button.disabled=false;
+    renderRates();
+    updatePreview();
   }
 }
+function rateValue(value){
+  const rate=Number(value);
+  return Number.isFinite(rate)&&rate>0?rate:null;
+}
+function rateDateLabel(value){
+  const date=new Date(/^\d{4}-\d{2}-\d{2}$/.test(value)?`${value}T00:00:00`:value||"");
+  if(/^\d{4}-\d{2}-\d{2}$/.test(value)&&Number.isFinite(date.getTime())) return date.toLocaleDateString("es-AR");
+  return Number.isFinite(date.getTime())?date.toLocaleString("es-AR"):"";
+}
 function renderRates(){
-  $("blueCompra").textContent=rates?.compra?fmtARS(rates.compra):"—";
-  $("blueVenta").textContent=rates?.venta?fmtARS(rates.venta):"—";
-  $("blueUpdated").textContent=rates?.fechaActualizacion?new Date(rates.fechaActualizacion).toLocaleString("es-AR"):(rates?.fetchedAt?new Date(rates.fetchedAt).toLocaleString("es-AR"):"—");
+  const compra=rateValue(rates?.compra), venta=rateValue(rates?.venta);
+  $("blueCompra").textContent=compra?fmtARS(compra):"—";
+  $("blueVenta").textContent=venta?fmtARS(venta):"—";
+  $("blueUpdated").textContent=rateDateLabel(rates?.fechaActualizacion)||rateDateLabel(rates?.fetchedAt)||"—";
+  $("blueStatus").textContent=ratesOnline?"En línea":compra||venta?"Última cotización guardada":"Sin cotización disponible";
 }
 
 // Settings
-function loadSettings(){
-  const raw=localStorage.getItem(SETTINGS_KEY);
-  if(!raw) return {defaultRateType:"venta",alwaysVentaDefault:true};
-  try{
-    const s=JSON.parse(raw);
-    return {defaultRateType:(s.defaultRateType==="compra")?"compra":"venta", alwaysVentaDefault:!!s.alwaysVentaDefault};
-  }catch{return {defaultRateType:"venta",alwaysVentaDefault:true};}
-}
-function saveSettings(s){localStorage.setItem(SETTINGS_KEY,JSON.stringify(s));}
 function updateAlwaysVentaBtn(){ $("btnToggleAlwaysVenta").textContent=settings.alwaysVentaDefault?"✅ Siempre VENTA por defecto":"⬜ Siempre VENTA por defecto"; }
 function applyDefaultRateType(){ $("rateType").value=settings.alwaysVentaDefault?"venta":settings.defaultRateType; }
 
 // Methods
-function loadMethods(){
-  const raw=localStorage.getItem(METHODS_KEY);
-  if(!raw) return ["Efectivo","MercadoPago","Tarjeta","Transferencia","Brubank","Ualá","AstroPay"];
-  try{const a=JSON.parse(raw); return Array.isArray(a)?a:["Efectivo","MercadoPago"];}catch{return ["Efectivo","MercadoPago"];}
-}
-function saveMethods(a){localStorage.setItem(METHODS_KEY,JSON.stringify(a));}
 function renderMethodsSelect(){
-  const sel=$("method"); sel.innerHTML='<option value="">—</option>';
+  const sel=$("method"), selected=sel.value;
+  sel.innerHTML='<option value="">—</option>';
   methods.forEach(m=>{const o=document.createElement("option");o.value=m;o.textContent=m;sel.appendChild(o);});
+  if(editingExpense?.method&&!methods.includes(editingExpense.method)){
+    sel.add(new Option(editingExpense.method,editingExpense.method));
+  }
+  if(methods.includes(selected)||selected===editingExpense?.method) sel.value=selected;
 }
 function methodIsUsed(name){return gastos.some(g=>(g.method||"")===name);}
 function renderMethodsManager(){
@@ -216,70 +357,254 @@ function renderMethodsManager(){
     ul.appendChild(li);
   });
   ul.querySelectorAll("button[data-delmethod]").forEach(btn=>{
-    btn.onclick=()=>{const name=btn.getAttribute("data-delmethod"); if(methodIsUsed(name)) return;
-      methods=methods.filter(x=>x!==name); saveMethods(methods); renderMethodsSelect(); renderMethodsManager(); renderMonth(); renderCalendar(); renderDayDetails(); renderList();
-    };
+    btn.onclick=()=>commit(data=>{
+      const name=btn.dataset.delmethod;
+      if(data.gastos.some(g=>g.method===name)) throw new Error("Este método de pago está en uso.");
+      data.methods=data.methods.filter(method=>method!==name);
+    });
   });
 }
-function addMethodFromUI(){
+async function addMethodFromUI(){
   const input=$("newMethod"); const name=(input.value||"").trim(); if(!name) return;
-  if(methods.some(m=>m.toLowerCase()===name.toLowerCase())){showToast("Ese método ya existe.","error");return;}
-  methods.push(name); methods.sort((a,b)=>a.localeCompare(b,"es")); saveMethods(methods);
-  input.value=""; renderMethodsSelect(); renderMethodsManager(); renderMonth();
+  if(await commit(data=>{
+    if(data.methods.some(method=>method.toLowerCase()===name.toLowerCase())) throw new Error("Ese método ya existe.");
+    data.methods.push(name);
+    data.methods.sort((a,b)=>a.localeCompare(b,"es"));
+  },"btnAddMethod")) input.value="";
 }
 
 // Gastos
-function loadGastos(){const raw=localStorage.getItem(STORE_KEY); if(!raw) return []; try{return JSON.parse(raw)||[];}catch{return [];}}
-function saveGastos(){localStorage.setItem(STORE_KEY,JSON.stringify(gastos));}
-function loadRatesCache(){const raw=localStorage.getItem(RATES_KEY); if(!raw) return {}; try{return JSON.parse(raw)||{};}catch{return {};}}
-function findById(id){return gastos.find(g=>g.id===id);}
 function resetFormKeepPrefs(){
   $("amount").value=""; $("category").value=""; $("method").value=""; $("note").value="";
   $("currency").value="ARS"; $("date").value=todayISO(); applyDefaultRateType(); updatePreview();
 }
-function onSave(){
+function resetExpense(){
+  expenseFormRevision++;
+  editingExpense=null;
+  $("rateType").disabled=false;
+  clearExpenseSaved();
+  $("btnCancelExpense").hidden=true;
+  renderMethodsSelect();
+  resetFormKeepPrefs();
+}
+function clearExpenseSaved(){
+  clearTimeout(expenseSavedTimer);
+  const button=$("btnSave");
+  button.classList.remove("is-saved");
+  button.textContent=editingExpense?"Actualizar gasto":"Guardar gasto";
+}
+function onExpenseInput(){
+  expenseFormRevision++;
+  if($("btnSave").classList.contains("is-saved")) clearExpenseSaved();
+  updatePreview();
+}
+function isManualQuote(quote){
+  return quote?.fuente==="manual"||quote?.usado_tipo==="manual";
+}
+function frozenRateValue(frozen,type){
+  return rateValue(frozen?.usado_tipo===type?frozen.usado_valor:frozen?.[`blue_${type}`]);
+}
+function expenseQuote(type, previous){
+  const frozen=previous?.frozen;
+  if(isManualQuote(frozen)) return frozen;
+  const historicalValue=frozenRateValue(frozen,type);
+  if(historicalValue) return { ...frozen, usado_tipo:type, usado_valor:historicalValue };
+  if(previous) return null;
+  return availableQuote(type);
+}
+function availableQuote(type){
+  const value=rateValue(rates?.[type]);
+  const date=rateDateLabel(rates.fechaActualizacion)?rates.fechaActualizacion:rates.fetchedAt;
+  if(!value||!rateDateLabel(date)) return null;
+  return {
+    blue_compra:rateValue(rates.compra),
+    blue_venta:rateValue(rates.venta),
+    fechaActualizacion:date,
+    fuente:"dolarapi",
+    usado_tipo:type,
+    usado_valor:value
+  };
+}
+async function onSave(){
+  clearExpenseSaved();
   const date=$("date").value||todayISO(), currency=$("currency").value, amount=Number($("amount").value);
-  const category=($("category").value||"Otros").trim(), method=$("method").value||"", note=($("note").value||"").trim();
+  const category=$("category").value.trim()||"Otros", method=$("method").value, note=$("note").value.trim();
   const rateType=$("rateType").value;
-  if(!amount||amount<=0){showToast("Poné un monto válido.","error");return;}
-  if(!rates?.compra||!rates?.venta){showToast("No tengo dólar. Tocá 'Actualizar ahora'.","error");return;}
-  const usedRate=(rateType==="compra")?rates.compra:rates.venta;
-  const frozen={blue_compra:rates.compra, blue_venta:rates.venta, fechaActualizacion:rates.fechaActualizacion||rates.fetchedAt||new Date().toISOString(), usado_tipo:rateType, usado_valor:usedRate};
-  let ars=0,usd=0;
-  if(currency==="ARS"){ars=amount; usd=round2(amount/usedRate);} else {usd=amount; ars=round2(amount*usedRate);}
-  const gasto={id:editingId??crypto.randomUUID(), date,currency,amount,category,method,note,ars,usd,frozen,
-    createdAt:editingId?findById(editingId)?.createdAt:new Date().toISOString(), updatedAt:new Date().toISOString()};
-  if(editingId){gastos=gastos.map(g=>g.id===editingId?gasto:g); editingId=null; $("btnSave").textContent="Guardar gasto";}
-  else gastos.unshift(gasto);
-  saveGastos(); renderCatDatalist(); renderMethodsManager(); resetFormKeepPrefs();
-  renderList(); renderCalendar(); renderDayDetails(); renderMonth();
-  showToast("Gasto guardado ✅","success");
+  if(!Number.isFinite(amount)||amount<=0){showToast("Poné un monto válido.","error");return;}
+  const formRevision=expenseFormRevision;
+  const previous=editingExpense;
+  const keepLegacy=previous&&previous.amount===amount&&previous.currency===currency&&
+    !previous.frozen&&(previous.rateType||"venta")===rateType;
+  const frozen=expenseQuote(rateType,previous);
+  const amounts=keepLegacy?{ars:previous.ars,usd:previous.usd}:GastosFinance.convert(amount,currency,frozen);
+  const now=new Date().toISOString();
+  const gasto={...previous,id:previous?.id??crypto.randomUUID(),date,currency,amount,category,method,note,...amounts,frozen,rateType,
+    createdAt:previous?.createdAt||now,updatedAt:now};
+  if(await commit(data=>{
+    if(method&&method!==previous?.method&&!data.methods.includes(method)) throw new Error("El método de pago ya no está disponible.");
+    changeRecord(data,"gastos",previous,gasto);
+  },"btnSave")){
+    if(formRevision===expenseFormRevision){
+      resetExpense();
+      const button=$("btnSave");
+      button.textContent="✓ Guardado";
+      button.classList.add("is-saved");
+      expenseSavedTimer=setTimeout(clearExpenseSaved,1200);
+    }
+    if(!previous){
+      recentExpenseId=gasto.id;
+      highlightRecentExpense();
+    }
+    showToast(isPending(gasto)?"Gasto guardado. Conversión pendiente.":"Gasto guardado ✅","success");
+  }
 }
 function editGasto(id){
-  const g=findById(id); if(!g) return;
-  editingId=id; $("btnSave").textContent="Actualizar gasto";
+  const g=gastos.find(record=>record.id===id); if(!g) return;
+  expenseFormRevision++;
+  editingExpense=g; clearExpenseSaved();
+  $("btnCancelExpense").hidden=false;
+  renderMethodsSelect();
   $("date").value=g.date; $("currency").value=g.currency; $("amount").value=g.amount;
   $("category").value=g.category; $("method").value=g.method||""; $("note").value=g.note||"";
-  $("rateType").value=g.frozen?.usado_tipo||"venta";
+  const type=g.frozen?.usado_tipo==="compra"||((!g.frozen||isManualQuote(g.frozen))&&g.rateType==="compra")?"compra":"venta";
+  $("rateType").value=type;
+  $("rateType").disabled=isManualQuote(g.frozen);
   showView("add"); updatePreview();
 }
 function deleteGasto(id){
+  const record=gastos.find(g=>g.id===id);
+  if(!record) return;
   if(!confirm("¿Borrar este gasto?")) return;
-  gastos=gastos.filter(g=>g.id!==id); saveGastos();
-  renderMethodsManager(); renderList(); renderCalendar(); renderDayDetails(); renderMonth();
+  commit(data=>changeRecord(data,"gastos",record,null));
 }
 
 // Preview
 function updatePreview(){
   const currency=$("currency").value, amount=Number($("amount").value||0), rateType=$("rateType").value;
-  if(!amount||amount<=0||!rates?.compra||!rates?.venta){$("preview").textContent="Equivalente: —";return;}
-  const used=(rateType==="compra")?rates.compra:rates.venta;
-  $("preview").textContent = (currency==="ARS")
-    ? `Equivale a ${fmtUSD(round2(amount/used))} usando ${rateType.toUpperCase()} ${fmtARS(used)}`
-    : `Equivale a ${fmtARS(round2(amount*used))} usando ${rateType.toUpperCase()} ${fmtARS(used)}`;
+  const previous=editingExpense;
+  const quote=expenseQuote(rateType,previous);
+  $("previewRateDate").textContent="";
+  if(!quote){
+    if(previous&&!isPending(previous)&&previous.amount===amount&&previous.currency===currency&&
+      (previous.rateType||"venta")===rateType){
+      const equivalent=currency==="ARS"?formatAmount("USD",previous.usd):formatAmount("ARS",previous.ars);
+      $("preview").textContent=`Equivalente histórico: ${equivalent}`;
+      return;
+    }
+    $("preview").textContent="Podés guardar el gasto en su moneda original. La conversión quedará pendiente.";
+    return;
+  }
+  if(!Number.isFinite(amount)||amount<=0){$("preview").textContent="";return;}
+  const used=quote.usado_valor;
+  const amounts=GastosFinance.convert(amount,currency,quote);
+  const equivalent=currency==="ARS"?formatAmount("USD",amounts.usd):formatAmount("ARS",amounts.ars);
+  const labelType=isManualQuote(quote)?"tasa manual":rateType.toUpperCase();
+  $("preview").textContent=`Equivale a ${equivalent} usando ${labelType} ${fmtARS(used)}`;
+  const label=rateDateLabel(quote.fechaActualizacion)||"fecha desconocida";
+  const source=isManualQuote(quote)?"Fecha de la tasa manual":frozenRateValue(previous?.frozen,rateType)
+    ?"Cotización del gasto":ratesOnline?"Fecha de cotización":"Cotización guardada";
+  $("previewRateDate").textContent=`${source}: ${label}`;
+}
+
+function isPending(record){
+  return record.ars==null||record.usd==null;
+}
+
+function expenseConversion(g,collection="gastos"){
+  if(isPending(g)) return pendingConversion(g,collection,g.conversionNeedsReview);
+  return `<div class="muted">${formatAmount("ARS",g.ars)} · ${formatAmount("USD",g.usd)} · ${quoteLabel(g.frozen)}</div>`;
+}
+
+function pendingConversion(record,target,needsReview){
+  return `<div class="muted pendingConversion"><div>${needsReview?"Conversión por verificar":"Conversión pendiente"}</div>
+    <button class="ghost" data-conversion="${target}" data-record="${escapeHtml(record.id)}">Completar conversión</button></div>`;
+}
+
+function quoteLabel(quote){
+  if(!quote) return "Tasa histórica sin detalle";
+  const label=isManualQuote(quote)?"Tasa manual":`Blue ${escapeHtml(quote.usado_tipo||"")}`;
+  const date=rateDateLabel(quote.fechaActualizacion)||"fecha desconocida";
+  return `${label}: ${fmtARS(quote.usado_valor)} · ${escapeHtml(date)}`;
+}
+
+function openConversion(target,id){
+  const collections={gastos,ingresos,costo:rentabilidad,venta:rentabilidad};
+  const record=collections[target]?.find(item=>item.id===id);
+  if(!record) return;
+  const rental=target==="costo"||target==="venta";
+  const amount=rental?(target==="costo"?record.costo:record.precioVenta):record.amount;
+  const currency=rental?(target==="costo"?record.costoCurrency:record.precioVentaCurrency):record.currency;
+  const date=rental?(target==="costo"?record.fechaCompra:record.fechaVenta):record.date;
+  const type=target==="gastos"?(record.rateType||"venta"):"venta";
+  const candidate=availableQuote(type);
+  const quote=rateDateLabel(candidate?.fechaActualizacion)?candidate:null;
+  conversionDraft={target,record,amount,currency,type,quote};
+  $("conversionEntry").textContent=`${formatAmount(currency,amount)} · Movimiento del ${rateDateLabel(date)}`;
+  $("conversionOffer").innerHTML=quote?quoteLabel(quote):"Sin cotización disponible con fecha.";
+  $("btnUseAvailableQuote").hidden=!quote;
+  $("manualQuote").reset();
+  $("conversionStatus").textContent="";
+  $("conversionDialog").showModal();
+}
+
+function submitManualQuote(event){
+  event.preventDefault();
+  if(!conversionDraft) return;
+  const value=rateValue($("manualRate").value), date=$("manualRateDate").value;
+  if(!value||!rateDateLabel(date)){
+    $("conversionStatus").textContent="Ingresá una tasa mayor a cero y una fecha válida.";
+    return;
+  }
+  completeConversion({
+    usado_tipo:conversionDraft.type,usado_valor:value,fechaActualizacion:date,fuente:"manual"
+  },"btnUseManualQuote");
+}
+
+async function completeConversion(quote,trigger){
+  if(!conversionDraft||!quote) return;
+  const {target,record,amount,currency}=conversionDraft;
+  const converted=GastosFinance.convert(amount,currency,quote);
+  if(isPending(converted)){
+    $("conversionStatus").textContent="El monto convertido está fuera del rango admitido.";
+    return;
+  }
+  const other=$(trigger==="btnUseManualQuote"?"btnUseAvailableQuote":"btnUseManualQuote");
+  other.disabled=true;
+  $("btnCancelConversion").disabled=true;
+  try{
+    const saved=await commit(data=>{
+      if(target==="gastos"||target==="ingresos"){
+        const next=normalizeRecord(target,{...record,...converted,frozen:quote,updatedAt:new Date().toISOString()});
+        changeRecord(data,target,record,next);
+      }else{
+        const next=target==="costo"
+          ?{...record,costoArs:converted.ars,costoUsd:converted.usd,costoFrozen:quote}
+          :{...record,precioVentaArs:converted.ars,precioVentaUsd:converted.usd,precioVentaFrozen:quote};
+        changeRecord(data,"rentabilidad",record,GastosFinance.normalizeRent(next));
+      }
+    },trigger,"conversionStatus");
+    if(saved){$("conversionDialog").close();showToast("Conversión guardada");}
+  }finally{
+    other.disabled=false;
+    $("btnCancelConversion").disabled=false;
+  }
+}
+
+function markPartialTotals(id, count){
+  const note=$(id);
+  note.hidden=!count;
+  note.textContent=count===1?"Cálculo parcial: 1 gasto pendiente de conversión.":`Cálculo parcial: ${count} gastos pendientes de conversión.`;
 }
 
 // Historial
+function highlightRecentExpense(){
+  if(currentView!=="list"||!recentExpenseId) return;
+  const row=$("list").querySelector(`[data-edit="${CSS.escape(recentExpenseId)}"]`)?.closest("li");
+  if(!row) return;
+  recentExpenseId=null;
+  row.classList.add("is-recent-expense");
+  setTimeout(()=>row.classList.remove("is-recent-expense"),1200);
+}
 function renderList(){
   const month=$("filterMonth").value, text=($("filterText").value||"").toLowerCase().trim();
   const filtered=gastos.filter(g=>{
@@ -295,11 +620,11 @@ function renderList(){
     const li=document.createElement("li"); li.className="item";
     li.innerHTML=`<div class="itemTop"><div>
       <strong>${escapeHtml(g.category)}</strong>
-      <div class="muted">${g.date} • ${g.method?escapeHtml(g.method):"—"} • ${g.currency} ${fmtNum(g.amount)}</div>
-      <div class="muted">USD ${fmtNum(g.usd)} • ARS ${fmtNum(g.ars)} • Dólar: ${(g.frozen?.usado_tipo||"—").toUpperCase()} ${fmtNum(g.frozen?.usado_valor||0)}</div>
+      <div class="muted">${escapeHtml(g.date)} • ${g.method?escapeHtml(g.method):"—"} • ${formatAmount(g.currency,g.amount)}</div>
+      ${expenseConversion(g)}
       ${g.note?`<div class="muted">${escapeHtml(g.note)}</div>`:""}
     </div>
-    <div class="actions"><button class="ghost" data-edit="${g.id}">Editar</button><button class="ghost" data-del="${g.id}">Borrar</button></div></div>`;
+    <div class="actions"><button class="ghost" data-edit="${escapeHtml(g.id)}">Editar</button><button class="ghost" data-del="${escapeHtml(g.id)}">Borrar</button></div></div>`;
     ul.appendChild(li);
   });
   ul.querySelectorAll("button[data-edit]").forEach(b=>b.onclick=()=>editGasto(b.getAttribute("data-edit")));
@@ -313,7 +638,9 @@ function renderList(){
     const tUSD=round2(dayItems.reduce((s,g)=>s+(Number(g.usd)||0),0));
     $("dayFilterARS").textContent=fmtARS(tARS);
     $("dayFilterUSD").textContent=fmtUSD(tUSD);
+    markPartialTotals("historyPending",dayItems.filter(g=>g.ars===null||g.usd===null).length);
   }else $("dayFilterBar").style.display="none";
+  highlightRecentExpense();
 }
 
 // Calendario
@@ -322,7 +649,17 @@ function monthKeyFromDate(d){const y=d.getFullYear(), m=String(d.getMonth()+1).p
 function renderCalendar(){
   const mk=monthKeyFromDate(calCurrent);
   const title=calCurrent.toLocaleDateString("es-AR",{month:"long",year:"numeric"});
-  $("calTitle").textContent=title.charAt(0).toUpperCase()+title.slice(1);
+  const heading=$("calTitle"), label=title.charAt(0).toUpperCase()+title.slice(1);
+  if(heading.textContent!==label){
+    heading.textContent=label;
+    if(currentView==="month"){
+      clearTimeout(monthFlashTimer);
+      heading.classList.remove("is-month-changed");
+      void heading.offsetWidth;
+      heading.classList.add("is-month-changed");
+      monthFlashTimer=setTimeout(()=>heading.classList.remove("is-month-changed"),420);
+    }
+  }
   $("calSelected").textContent=calSelectedISO;
 
   const y=calCurrent.getFullYear(), mo=calCurrent.getMonth();
@@ -332,8 +669,8 @@ function renderCalendar(){
   const totalsByDay=new Map();
   for(const g of gastos){
     if(!g.date||!g.date.startsWith(mk)) continue;
-    const cur=totalsByDay.get(g.date)||{ars:0,usd:0,count:0};
-    cur.ars+=Number(g.ars)||0; cur.usd+=Number(g.usd)||0; cur.count+=1;
+    const cur=totalsByDay.get(g.date)||{usd:0,count:0,pendingUSD:0};
+    cur.usd+=Number(g.usd)||0; cur.count+=1; cur.pendingUSD+=Number(g.usd===null);
     totalsByDay.set(g.date,cur);
   }
 
@@ -354,7 +691,7 @@ function renderCalendar(){
     const sel=iso===calSelectedISO;
     html+=`<button class="calDayBtn ${sel?"sel":""}" data-iso="${iso}">
       <div class="dotRow"><div style="font-weight:800;">${day}</div>${has?`<span class="dot" title="Hay gastos"></span>`:""}${hasEvent?`<span class="dotEvent" title="Hay eventos"></span>`:""} </div>
-      ${has?`<div class="muted" style="font-size:11px;">${has.count} • USD ${fmtNum(round2(has.usd))}</div>`:`<div class="muted" style="font-size:11px;">—</div>`}
+      ${has?`<div class="muted" style="font-size:11px;" ${has.pendingUSD?'title="Faltan conversiones a USD"':""}>${has.count} • USD ${has.pendingUSD===has.count?"—":fmtNum(round2(has.usd))}${has.pendingUSD&&has.pendingUSD<has.count?"+":""}</div>`:`<div class="muted" style="font-size:11px;">—</div>`}
     </button>`;
   }
   html+=`</div>`;
@@ -371,6 +708,7 @@ function renderDayDetails(){
   const tUSD=round2(items.reduce((s,g)=>s+(Number(g.usd)||0),0));
   $("dayTotalARS").textContent=fmtARS(tARS);
   $("dayTotalUSD").textContent=fmtUSD(tUSD);
+  markPartialTotals("dayPending",items.filter(g=>g.ars===null||g.usd===null).length);
   const ul=$("dayList"); ul.innerHTML="";
   $("dayEmpty").style.display=items.length?"none":"";
   items.forEach(g=>{
@@ -378,8 +716,8 @@ function renderDayDetails(){
     const li=document.createElement("li"); li.className="item";
     li.innerHTML=`<div class="itemTop"><div>
       <strong>${escapeHtml(g.category)}</strong>
-      <div class="muted">${time} • ${g.method?escapeHtml(g.method):"—"} • ${g.currency} ${fmtNum(g.amount)}</div>
-      <div class="muted">USD ${fmtNum(g.usd)} • ARS ${fmtNum(g.ars)} • ${(g.frozen?.usado_tipo||"—").toUpperCase()} ${fmtNum(g.frozen?.usado_valor||0)}</div>
+      <div class="muted">${time} • ${g.method?escapeHtml(g.method):"—"} • ${formatAmount(g.currency,g.amount)}</div>
+      ${expenseConversion(g)}
       ${g.note?`<div class="muted">${escapeHtml(g.note)}</div>`:""}
     </div></div>`;
     ul.appendChild(li);
@@ -390,7 +728,7 @@ function renderDayDetails(){
   $("dayEventsEmpty").style.display=dayEvents.length?"none":"";
   dayEvents.forEach(e=>{
     const li=document.createElement("li"); li.className="item";
-    li.innerHTML=`<div class="itemTop"><div><strong>${escapeHtml(e.description)}</strong><div class="muted">${e.time||""}</div></div></div>`;
+    li.innerHTML=`<div class="itemTop"><div><strong>${escapeHtml(e.description)}</strong><div class="muted">${escapeHtml(e.time||"")}</div></div></div>`;
     ulE.appendChild(li);
   });
 }
@@ -399,17 +737,21 @@ function renderDayDetails(){
 function renderMonth(){
   const mk=monthKeyFromDate(calCurrent);
   const list=gastos.filter(g=>g.date&&g.date.startsWith(mk));
-  $("sumARS").textContent=fmtARS(round2(list.reduce((a,g)=>a+(Number(g.ars)||0),0)));
-  $("sumUSD").textContent=fmtUSD(round2(list.reduce((a,g)=>a+(Number(g.usd)||0),0)));
+  renderMonthlySummary("monthSummary",mk);
 
   const byCat=new Map();
-  for(const g of list){const k=g.category||"Otros"; byCat.set(k,(byCat.get(k)||0)+(Number(g.usd)||0));}
+  for(const g of list){
+    if(g.usd===null) continue;
+    const k=g.category||"Otros";
+    byCat.set(k,(byCat.get(k)||0)+(Number(g.usd)||0));
+  }
   const rank=[...byCat.entries()].sort((a,b)=>b[1]-a[1]);
 
   // Gráfico de torta por categoría
   const totalCatUsd=rank.reduce((s,[,v])=>s+v,0);
-  const chartColors=['#1B5CFF','#8B5CF6','#06B6D4','#FF6B35','#10B981','#F59E0B','#EF4444','#EC4899','#84CC16','#6366F1'];
+  const chartColors=['#7DD3FC','#A78BFA','#2DD4BF','#60A5FA','#E0E7FF','#818CF8','#22D3EE','#C4B5FD','#3B82F6','#94A3B8'];
   const svgEl=$("catChart"), legendEl=$("catChartLegend");
+  $("catChartEmpty").textContent=list.length?"Todavía no hay montos en USD para graficar.":"No hay datos para ese mes.";
   $("catChartEmpty").style.display=rank.length?"none":"";
   if(svgEl) svgEl.style.display=rank.length?"":"none";
   if(rank.length && svgEl){
@@ -436,23 +778,30 @@ function renderMonth(){
   }
 
   const ul=$("catRank"); ul.innerHTML=""; $("catEmpty").style.display=rank.length?"none":"";
+  $("catEmpty").textContent=list.length?"Todavía no hay montos en USD para comparar.":"No hay datos para ese mes.";
   rank.forEach(([cat,usd])=>{const li=document.createElement("li"); li.className="item";
     li.innerHTML=`<div class="itemTop"><div><strong>${escapeHtml(cat)}</strong></div><div class="pill">${fmtUSD(round2(usd))}</div></div>`; ul.appendChild(li);});
 
   const byMethod=new Map();
-  for(const g of list){const k=g.method||"—"; const cur=byMethod.get(k)||{ars:0,usd:0}; cur.ars+=Number(g.ars)||0; cur.usd+=Number(g.usd)||0; byMethod.set(k,cur);}
+  for(const g of list){
+    const k=g.method||"—";
+    const cur=byMethod.get(k)||{ars:null,usd:null};
+    if(g.ars!=null) cur.ars=(cur.ars??0)+Number(g.ars);
+    if(g.usd!=null) cur.usd=(cur.usd??0)+Number(g.usd);
+    byMethod.set(k,cur);
+  }
   const mRank=[...byMethod.entries()].sort((a,b)=>b[1].usd-a[1].usd);
   const ulM=$("methodRank"); ulM.innerHTML=""; $("methodEmpty").style.display=mRank.length?"none":"";
   mRank.forEach(([m,t])=>{const li=document.createElement("li"); li.className="item";
     li.innerHTML=`<div class="itemTop"><div><strong>${escapeHtml(m)}</strong></div><div class="row" style="gap:8px;">
-      <span class="pill">USD ${fmtNum(round2(t.usd))}</span><span class="pill">ARS ${fmtNum(round2(t.ars))}</span></div></div>`; ulM.appendChild(li);});
+      <span class="pill">USD ${t.usd===null?"—":fmtNum(round2(t.usd))}</span><span class="pill">ARS ${t.ars===null?"—":fmtNum(round2(t.ars))}</span></div></div>`; ulM.appendChild(li);});
 }
 
 // Export CSV
 function exportCSV(){
   if(!gastos.length){showToast("No hay gastos para exportar.","error");return;}
-  const headers=["id","fecha","categoria","metodo","moneda","monto","ars","usd","rate_tipo","rate_valor","blue_compra","blue_venta","fechaActualizacion","nota","createdAt","updatedAt"];
-  const rows=gastos.map(g=>[g.id,g.date,g.category||"",g.method||"",g.currency,g.amount,g.ars,g.usd,g.frozen?.usado_tipo||"",g.frozen?.usado_valor||"",g.frozen?.blue_compra||"",g.frozen?.blue_venta||"",g.frozen?.fechaActualizacion||"",String(g.note||"").replaceAll("\n"," ").trim(),g.createdAt||"",g.updatedAt||""]);
+  const headers=["id","fecha","categoria","metodo","moneda","monto","ars","usd","rate_tipo","rate_valor","blue_compra","blue_venta","fechaActualizacion","nota","createdAt","updatedAt","rate_fuente"];
+  const rows=gastos.map(g=>[g.id,g.date,g.category||"",g.method||"",g.currency,g.amount,g.ars??"",g.usd??"",g.frozen?.usado_tipo||g.rateType||"",g.frozen?.usado_valor||"",g.frozen?.blue_compra||"",g.frozen?.blue_venta||"",g.frozen?.fechaActualizacion||"",String(g.note||"").replaceAll("\n"," ").trim(),g.createdAt||"",g.updatedAt||"",g.frozen?.fuente||""]);
   const csv=[headers,...rows].map(r=>r.map(v=>`"${String(v).replaceAll('"','""')}"`).join(",")).join("\n");
   const blob=new Blob([csv],{type:"text/csv;charset=utf-8"});
   const url=URL.createObjectURL(blob); const a=document.createElement("a");
@@ -468,19 +817,21 @@ function renderCatDatalist(){
 
 
 // EVENTOS
-function loadEventos(){try{return JSON.parse(localStorage.getItem(EVENTS_KEY)||'[]');}catch{return [];}}
-function saveEventos(){localStorage.setItem(EVENTS_KEY,JSON.stringify(eventos));}
-function onSaveEvent(){
+async function onSaveEvent(){
   const d=$("eventDate").value||todayISO(),t=$("eventTime").value||"",desc=$("eventDescription").value.trim();
   if(!desc){showToast("Escribí una descripción","error");return;}
-  eventos.unshift({id:crypto.randomUUID(),date:d,time:t,description:desc});
-  saveEventos();$("eventDescription").value="";renderEventsList();renderCalendar();renderDayDetails();showToast("Evento guardado ✅","success");
+  const previous=editingEvent;
+  const record={...previous,id:previous?.id??crypto.randomUUID(),date:d,time:t,description:desc};
+  if(await commit(data=>changeRecord(data,"eventos",previous,record),"btnSaveEvent")){
+    resetEvent();
+    showToast("Evento guardado ✅");
+  }
 }
 function renderEventsList(){
   const m=$("filterEventMonth").value,ul=$("eventsList");ul.innerHTML="";
   eventos.filter(e=>!m||e.date.startsWith(m)).forEach(e=>{
     const li=document.createElement("li");li.className="item";
-    li.innerHTML=`<div class="itemTop"><div><strong>${escapeHtml(e.description)}</strong><div class="muted">${e.date} ${e.time}</div></div><div class="actions"><button class="ghost" data-editevent="${e.id}">Editar</button><button class="ghost" data-delevent="${e.id}">Borrar</button></div></div>`;
+    li.innerHTML=`<div class="itemTop"><div><strong>${escapeHtml(e.description)}</strong><div class="muted">${escapeHtml(e.date)} ${escapeHtml(e.time||"")}</div></div><div class="actions"><button class="ghost" data-editevent="${escapeHtml(e.id)}">Editar</button><button class="ghost" data-delevent="${escapeHtml(e.id)}">Borrar</button></div></div>`;
     ul.appendChild(li);
   });
   ul.querySelectorAll("button[data-editevent]").forEach(b=>b.onclick=()=>editEvento(b.getAttribute("data-editevent")));
@@ -488,34 +839,49 @@ function renderEventsList(){
 }
 function editEvento(id){
   const e=eventos.find(x=>x.id===id);if(!e)return;
-  $("eventDate").value=e.date;$("eventTime").value=e.time;$("eventDescription").value=e.description;
-  eventos=eventos.filter(x=>x.id!==id);saveEventos();renderCalendar();renderDayDetails();
+  editingEvent=e;
+  $("eventDate").value=e.date;$("eventTime").value=e.time||"";$("eventDescription").value=e.description;
+  $("btnSaveEvent").textContent="Actualizar evento";
+  $("btnCancelEvent").hidden=false;
+  $("eventDescription").focus();
+}
+function resetEvent(cancelled=false){
+  editingEvent=null;
+  if(cancelled){
+    $("eventDate").value=todayISO();
+    $("eventTime").value=getCurrentTime();
+  }
+  $("eventDescription").value="";
+  $("btnSaveEvent").textContent="Guardar evento";
+  $("btnCancelEvent").hidden=true;
 }
 function deleteEvento(id){
-  if(!confirm("¿Borrar?"))return;
-  eventos=eventos.filter(e=>e.id!==id);saveEventos();renderEventsList();renderCalendar();renderDayDetails();
+  const record=eventos.find(e=>e.id===id);
+  if(record&&confirm("¿Borrar este evento?")) commit(data=>changeRecord(data,"eventos",record,null));
 }
 
 
 // INGRESOS
-function loadIngresos(){try{return JSON.parse(localStorage.getItem(INGRESOS_KEY)||'[]');}catch{return [];}}
-function saveIngresos(){localStorage.setItem(INGRESOS_KEY,JSON.stringify(ingresos));}
-function onSaveIngreso(){
+async function onSaveIngreso(){
   const d=$("ingresoDate").value||todayISO(),currency=$("ingresoCurrency").value||"ARS",amt=Number($("ingresoAmount").value),desc=$("ingresoDesc").value.trim();
-  if(!amt||amt<=0){showToast("Monto inválido","error");return;}
-  let ars=0,usd=0;
-  if(currency==="ARS"){ ars=amt; usd=rates?.venta?round2(amt/rates.venta):0; }
-  else { usd=amt; ars=rates?.venta?round2(amt*rates.venta):amt; }
-  ingresos.unshift({id:crypto.randomUUID(),date:d,amount:amt,currency,ars,usd,description:desc});
-  saveIngresos();$("ingresoAmount").value="";$("ingresoDesc").value="";renderIngresosList();renderBalance();showToast("Ingreso guardado ✅","success");
+  if(!Number.isFinite(amt)||amt<=0){showToast("Monto inválido","error");return;}
+  const previous=editingIncome;
+  const frozen=previous?previous.frozen:availableQuote("venta");
+  const sameAmount=previous?.amount===amt&&previous.currency===currency;
+  const amounts=sameAmount?{ars:previous.ars,usd:previous.usd}:GastosFinance.convert(amt,currency,frozen);
+  const record={...previous,id:previous?.id??crypto.randomUUID(),date:d,amount:amt,currency,...amounts,frozen,description:desc};
+  if(await commit(data=>changeRecord(data,"ingresos",previous,record),"btnSaveIngreso")){
+    resetIncome();
+    showToast(isPending(record)?"Ingreso guardado. Conversión pendiente.":"Ingreso guardado ✅");
+  }
 }
 function renderIngresosList(){
   const m=$("filterIngresoMonth").value,ul=$("ingresosList");ul.innerHTML="";
   ingresos.filter(i=>!m||i.date.startsWith(m)).forEach(i=>{
     const li=document.createElement("li");li.className="item";
-    const cur=i.currency||"ARS";
-    const montoTxt=cur==="USD"?fmtUSD(i.amount):fmtARS(i.amount);
-    li.innerHTML=`<div class="itemTop"><div><strong>${escapeHtml(i.description)}</strong><div class="muted">${i.date} • ${montoTxt}</div></div><div class="actions"><button class="ghost" data-editingreso="${i.id}">Editar</button><button class="ghost" data-delingreso="${i.id}">Borrar</button></div></div>`;
+    const montoTxt=formatAmount(i.currency,i.amount);
+    li.innerHTML=`<div class="itemTop"><div><strong>${escapeHtml(i.description||"Ingreso")}</strong><div class="muted">${escapeHtml(i.date)} • ${montoTxt}</div>
+      ${expenseConversion(i,"ingresos")}</div><div class="actions"><button class="ghost" data-editingreso="${escapeHtml(i.id)}">Editar</button><button class="ghost" data-delingreso="${escapeHtml(i.id)}">Borrar</button></div></div>`;
     ul.appendChild(li);
   });
   ul.querySelectorAll("button[data-editingreso]").forEach(b=>b.onclick=()=>editIngreso(b.getAttribute("data-editingreso")));
@@ -523,110 +889,131 @@ function renderIngresosList(){
 }
 function editIngreso(id){
   const ing=ingresos.find(x=>x.id===id);if(!ing)return;
+  editingIncome=ing;
   $("ingresoDate").value=ing.date;$("ingresoCurrency").value=ing.currency||"ARS";$("ingresoAmount").value=ing.amount;$("ingresoDesc").value=ing.description;
-  ingresos=ingresos.filter(x=>x.id!==id);saveIngresos();renderIngresosList();renderBalance();
+  $("btnSaveIngreso").textContent="Actualizar ingreso";
+  $("btnCancelIngreso").hidden=false;
+  $("ingresoDesc").focus();
+}
+function resetIncome(cancelled=false){
+  editingIncome=null;
+  if(cancelled){
+    $("ingresoDate").value=todayISO();
+    $("ingresoCurrency").value="ARS";
+  }
+  $("ingresoAmount").value="";
+  $("ingresoDesc").value="";
+  $("btnSaveIngreso").textContent="Guardar ingreso";
+  $("btnCancelIngreso").hidden=true;
 }
 function deleteIngreso(id){
-  if(!confirm("¿Borrar?"))return;
-  ingresos=ingresos.filter(i=>i.id!==id);saveIngresos();renderIngresosList();renderBalance();
+  const record=ingresos.find(i=>i.id===id);
+  if(record&&confirm("¿Borrar este ingreso?")) commit(data=>changeRecord(data,"ingresos",record,null));
 }
 function renderBalance(){
   const m=$("filterIngresoMonth").value||monthISO(new Date());
-  const ing=ingresos.filter(i=>i.date.startsWith(m)).reduce((s,i)=>{
-    const arsVal=(i.ars!==undefined)?i.ars:((i.currency==="USD")?(rates?.venta?i.amount*rates.venta:0):i.amount);
-    return s+arsVal;
-  },0);
-  const gast=gastos.filter(g=>g.date&&g.date.startsWith(m)).reduce((s,g)=>s+(Number(g.ars)||0),0);
-  const bal=round2(ing-gast);
-  $("totalIngresos").textContent=fmtARS(round2(ing));
-  $("totalGastos").textContent=fmtARS(gast);
-  $("balance").textContent=fmtARS(bal);
-  $("balance").style.color=bal>=0?"#2DD4BF":"#ef4444";
+  renderMonthlySummary("incomeSummary",m);
+}
+function renderMonthlySummary(id,month){
+  const host=$(id);
+  if(!host.firstElementChild){
+    host.innerHTML=`<div class="monthlyRows" aria-label="Importes en moneda original"></div>
+      <details><summary>Equivalentes con cotizaciones guardadas</summary><div class="monthlyRows"></div></details>`;
+  }
+  const { original,equivalent }=GastosFinance.monthly(gastos,ingresos,month);
+  const outputs=[[host.firstElementChild,original],[host.querySelector("details .monthlyRows"),equivalent]];
+  for(const [node,totals] of outputs){
+    const cards=summaryCards(totals);
+    if(node.innerHTML!==cards) node.innerHTML=cards;
+  }
+}
+function financialClass(value){
+  if(!Number.isFinite(value)||value===0) return "";
+  return value>0?"financial-positive":"financial-negative";
+}
+function summaryCards(totals){
+  return Object.entries(totals).map(([currency,row])=>{
+    const pending=(row.pendingIncome||0)+(row.pendingExpenses||0);
+    const income=row.pendingIncome&&!row.knownIncome?null:row.income;
+    const expenses=row.pendingExpenses&&!row.knownExpenses?null:row.expenses;
+    const balance=pending&&!row.knownIncome&&!row.knownExpenses?null:row.balance;
+    return `<section aria-label="${currency}">
+      <h3>${currency}</h3><dl>
+        <div><dt>${row.pendingIncome?"Ingresos parciales":"Ingresos"}</dt><dd class="${!row.pendingIncome&&income>0?"financial-income":""}">${formatAmount(currency,income)}</dd></div>
+        <div><dt>${row.pendingExpenses?"Gastos parciales":"Gastos"}</dt><dd>${formatAmount(currency,expenses)}</dd></div>
+        <div><dt>${pending?"Saldo parcial":"Saldo"}</dt><dd class="${pending?"":financialClass(balance)}">${formatAmount(currency,balance)}</dd></div>
+      </dl>${pending?`<p class="muted pendingConversion">${pending} ${pending===1?"conversión pendiente":"conversiones pendientes"} · ${row.pendingIncome} en ingresos y ${row.pendingExpenses} en gastos</p>`:""}</section>`;
+  }).join("");
 }
 function getCurrentTime(){const d=new Date();return `${String(d.getHours()).padStart(2,"0")}:${String(d.getMinutes()).padStart(2,"0")}`;}
 
 // RENTABILIDAD (reventa)
-function loadRentabilidad(){try{return JSON.parse(localStorage.getItem(RENT_KEY)||'[]');}catch{return [];}}
-function saveRentabilidad(){localStorage.setItem(RENT_KEY,JSON.stringify(rentabilidad));}
-function onSaveRent(){
-  const nombre=($("rentNombre").value||"").trim();
-  const fechaCompra=$("rentFechaCompra").value||todayISO();
-  const costoCurrency=$("rentCostoCurrency").value||"ARS";
-  const costo=Number($("rentCosto").value);
-  const gastosLog=Number($("rentGastos").value)||0;
+async function onSaveRent(){
+  const nombre=$("rentNombre").value.trim(), fechaCompra=$("rentFechaCompra").value||todayISO();
+  const costoCurrency=$("rentCostoCurrency").value, costo=Number($("rentCosto").value);
+  const gastosLogisticos=Number($("rentGastos").value);
   if(!nombre){showToast("Escribí el nombre del producto","error");return;}
-  if(!costo||costo<=0){showToast("Poné un costo válido","error");return;}
-  const rate=rates?.venta;
-  let costoArs,costoUsd;
-  if(costoCurrency==="ARS"){ costoArs=costo; costoUsd=rate?round2(costo/rate):0; }
-  else { costoUsd=costo; costoArs=rate?round2(costo*rate):costo; }
+  if(!Number.isFinite(costo)||costo<=0){showToast("Poné un costo válido","error");return;}
+  if(!Number.isFinite(gastosLogisticos)||gastosLogisticos<0){showToast("Poné un gasto logístico válido","error");return;}
+  const costoFrozen=availableQuote("venta");
+  const {ars:costoArs,usd:costoUsd}=GastosFinance.convert(costo,costoCurrency,costoFrozen);
   const item={
-    id:crypto.randomUUID(), nombre, fechaCompra, costoCurrency, costo, costoArs, costoUsd,
-    gastosLogisticos:gastosLog, estado:"inventario",
-    fechaVenta:null, precioVenta:null, precioVentaCurrency:null, precioVentaArs:null, precioVentaUsd:null,
-    gananciaNetaArs:null, margenPct:null
+    id:crypto.randomUUID(),nombre,fechaCompra,costoCurrency,costo,costoArs,costoUsd,costoFrozen,
+    gastosLogisticos,estado:"inventario",fechaVenta:null,precioVenta:null,precioVentaCurrency:null,
+    precioVentaArs:null,precioVentaUsd:null,precioVentaFrozen:null,gananciaNetaArs:null,margenPct:null
   };
-  rentabilidad.unshift(item);
-  saveRentabilidad();
-  $("rentNombre").value="";$("rentCosto").value="";$("rentGastos").value="";
-  renderRentabilidad();
-  showToast("Producto guardado ✅","success");
+  if(await commit(data=>changeRecord(data,"rentabilidad",null,item),"btnSaveRent")){
+    $("rentNombre").value="";$("rentCosto").value="";$("rentGastos").value="";
+    showToast("Producto guardado ✅");
+  }
 }
 function startVenta(id){
-  rentVentaId=id;
-  const item=rentabilidad.find(r=>r.id===id); if(!item) return;
-  $("rentVentaNombre").textContent=item.nombre;
+  sellingItem=rentabilidad.find(item=>item.id===id);
+  if(!sellingItem) return;
+  $("rentVentaNombre").textContent=sellingItem.nombre;
   $("rentFechaVenta").value=todayISO();
   $("rentVentaCurrency").value="ARS";
   $("rentPrecioVenta").value="";
   $("rentVentaPanel").style.display="block";
-  $("rentVentaPanel").scrollIntoView({behavior:"smooth",block:"center"});
+  const reducedMotion=window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  $("rentVentaPanel").scrollIntoView({behavior:reducedMotion?"auto":"smooth",block:"center"});
 }
 function cancelVenta(){
-  rentVentaId=null;
+  sellingItem=null;
   $("rentVentaPanel").style.display="none";
 }
-function onConfirmVenta(){
-  if(!rentVentaId) return;
-  const item=rentabilidad.find(r=>r.id===rentVentaId); if(!item) return;
+async function onConfirmVenta(){
+  const previous=sellingItem;
+  if(!previous) return;
   const fechaVenta=$("rentFechaVenta").value||todayISO();
-  const currency=$("rentVentaCurrency").value||"ARS";
-  const precio=Number($("rentPrecioVenta").value);
-  if(!precio||precio<=0){showToast("Poné un precio de venta válido","error");return;}
-  const rate=rates?.venta;
-  let precioArs,precioUsd;
-  if(currency==="ARS"){ precioArs=precio; precioUsd=rate?round2(precio/rate):0; }
-  else { precioUsd=precio; precioArs=rate?round2(precio*rate):precio; }
-  const gananciaNetaArs=round2(precioArs-item.costoArs-(item.gastosLogisticos||0));
-  const margenPct=precioArs>0?round2((gananciaNetaArs/precioArs)*100):0;
-  item.estado="vendido";
-  item.fechaVenta=fechaVenta;
-  item.precioVenta=precio;
-  item.precioVentaCurrency=currency;
-  item.precioVentaArs=precioArs;
-  item.precioVentaUsd=precioUsd;
-  item.gananciaNetaArs=gananciaNetaArs;
-  item.margenPct=margenPct;
-  saveRentabilidad();
-  cancelVenta();
-  renderRentabilidad();
-  showToast("Venta registrada ✅","success");
+  const precioVentaCurrency=$("rentVentaCurrency").value, precioVenta=Number($("rentPrecioVenta").value);
+  if(!Number.isFinite(precioVenta)||precioVenta<=0){showToast("Poné un precio de venta válido","error");return;}
+  const precioVentaFrozen=availableQuote("venta");
+  const {ars:precioVentaArs,usd:precioVentaUsd}=GastosFinance.convert(precioVenta,precioVentaCurrency,precioVentaFrozen);
+  const next=GastosFinance.normalizeRent({...previous,estado:"vendido",fechaVenta,precioVenta,precioVentaCurrency,
+    precioVentaArs,precioVentaUsd,precioVentaFrozen});
+  if(await commit(data=>changeRecord(data,"rentabilidad",previous,next),"btnConfirmVenta")){
+    cancelVenta();
+    showToast("Venta registrada ✅");
+  }
 }
-function volverInventario(id){
-  const item=rentabilidad.find(r=>r.id===id); if(!item) return;
-  if(!confirm("¿Deshacer la venta y volver a inventario?"))return;
-  item.estado="inventario";
-  item.fechaVenta=null;item.precioVenta=null;item.precioVentaCurrency=null;
-  item.precioVentaArs=null;item.precioVentaUsd=null;item.gananciaNetaArs=null;item.margenPct=null;
-  saveRentabilidad();
-  renderRentabilidad();
-  showToast("Venta deshecha","success");
+async function volverInventario(id){
+  const item=rentabilidad.find(r=>r.id===id);
+  if(!item||!confirm("¿Deshacer la venta y volver a inventario?")) return;
+  const next=GastosFinance.normalizeRent({...item,estado:"inventario",fechaVenta:null,precioVenta:null,precioVentaCurrency:null});
+  if(await commit(data=>changeRecord(data,"rentabilidad",item,next))) showToast("Venta deshecha");
 }
 function deleteRent(id){
-  if(!confirm("¿Borrar este producto?"))return;
-  rentabilidad=rentabilidad.filter(r=>r.id!==id);
-  saveRentabilidad();
-  renderRentabilidad();
+  const item=rentabilidad.find(record=>record.id===id);
+  if(item&&confirm("¿Borrar este producto?")) commit(data=>changeRecord(data,"rentabilidad",item,null));
+}
+function rentConversion(item,target){
+  const buy=target==="costo";
+  const ars=buy?item.costoArs:item.precioVentaArs, usd=buy?item.costoUsd:item.precioVentaUsd;
+  const quote=buy?item.costoFrozen:item.precioVentaFrozen;
+  const needsReview=buy?item.costoNeedsReview:item.precioVentaNeedsReview;
+  if(ars===null||usd===null) return pendingConversion(item,target,needsReview);
+  return `<div class="muted">${formatAmount("ARS",ars)} · ${formatAmount("USD",usd)} · ${quoteLabel(quote)}</div>`;
 }
 function renderRentabilidad(){
   const inventario=rentabilidad.filter(r=>r.estado==="inventario");
@@ -634,21 +1021,29 @@ function renderRentabilidad(){
 
   $("rentTotalVendidos").textContent=vendidos.length;
   $("rentTotalInventario").textContent=inventario.length;
-  const margenProm=vendidos.length?round2(vendidos.reduce((s,v)=>s+(v.margenPct||0),0)/vendidos.length):null;
-  $("rentMargenProm").textContent=margenProm!==null?`${margenProm}%`:"—";
+  const calculated=vendidos.filter(v=>Number.isFinite(v.margenPct));
+  const margenProm=calculated.length?round2(calculated.reduce((s,v)=>s+v.margenPct,0)/calculated.length):null;
+  const pending=vendidos.length-calculated.length;
+  const average=$("rentMargenProm");
+  average.textContent=margenProm!==null?`${margenProm}%`:"—";
+  average.classList.toggle("financial-positive",!pending&&margenProm>0);
+  average.classList.toggle("financial-negative",!pending&&margenProm<0);
+  $("rentPending").hidden=!pending;
+  $("rentPending").textContent=`${pending} ${pending===1?"venta pendiente":"ventas pendientes"} de cálculo de margen.`;
 
   const ulInv=$("rentInventarioList"); ulInv.innerHTML="";
   $("rentInventarioEmpty").style.display=inventario.length?"none":"";
   inventario.forEach(r=>{
-    const costoTxt=r.costoCurrency==="USD"?fmtUSD(r.costo):fmtARS(r.costo);
+    const costoTxt=formatAmount(r.costoCurrency,r.costo);
     const li=document.createElement("li");li.className="item";
     li.innerHTML=`<div class="itemTop"><div>
         <strong>${escapeHtml(r.nombre)}</strong>
-        <div class="muted">Compra: ${r.fechaCompra} • Costo: ${costoTxt} • Log: ${fmtARS(r.gastosLogisticos||0)}</div>
+        <div class="muted">Compra: ${escapeHtml(r.fechaCompra)} • Costo: ${costoTxt} • Logística: ${formatAmount("ARS",r.gastosLogisticos??0)}</div>
+        ${rentConversion(r,"costo")}
       </div>
       <div class="actions">
-        <button class="rent" data-vender="${r.id}" style="width:auto;">Vender</button>
-        <button class="ghost" data-delrent="${r.id}">Borrar</button>
+        <button class="rent" data-vender="${escapeHtml(r.id)}" style="width:auto;">Vender</button>
+        <button class="ghost" data-delrent="${escapeHtml(r.id)}">Borrar</button>
       </div></div>`;
     ulInv.appendChild(li);
   });
@@ -658,17 +1053,20 @@ function renderRentabilidad(){
   const ulVen=$("rentVendidosList"); ulVen.innerHTML="";
   $("rentVendidosEmpty").style.display=vendidos.length?"none":"";
   vendidos.forEach(r=>{
-    const ventaTxt=r.precioVentaCurrency==="USD"?fmtUSD(r.precioVenta):fmtARS(r.precioVenta);
-    const gananciaColor=(r.gananciaNetaArs||0)>=0?"#2DD4BF":"#ef4444";
+    const calculated=Number.isFinite(r.gananciaNetaArs)&&Number.isFinite(r.margenPct);
     const li=document.createElement("li");li.className="item";
     li.innerHTML=`<div class="itemTop"><div>
         <strong>${escapeHtml(r.nombre)}</strong>
-        <div class="muted">Venta: ${r.fechaVenta} • Precio: ${ventaTxt}</div>
-        <div style="color:${gananciaColor};font-weight:800;margin-top:4px;">Ganancia Neta: ${fmtARS(r.gananciaNetaArs)} (Margen: ${r.margenPct}%)</div>
+        <div class="muted">Compra: ${escapeHtml(r.fechaCompra)} • Costo: ${formatAmount(r.costoCurrency,r.costo)}</div>
+        ${rentConversion(r,"costo")}
+        <div class="muted" style="margin-top:8px;">Venta: ${escapeHtml(r.fechaVenta)} • Precio: ${formatAmount(r.precioVentaCurrency,r.precioVenta)}</div>
+        ${rentConversion(r,"venta")}
+        ${calculated?`<div class="${financialClass(r.gananciaNetaArs)}" style="font-weight:800;margin-top:4px;">Ganancia neta: ${formatAmount("ARS",r.gananciaNetaArs)} (Margen: ${r.margenPct}%)</div>`
+          :'<div class="muted pendingConversion">Ganancia y margen pendientes</div>'}
       </div>
       <div class="actions">
-        <button class="ghost" data-undo="${r.id}">Deshacer</button>
-        <button class="ghost" data-delrent="${r.id}">Borrar</button>
+        <button class="ghost" data-undo="${escapeHtml(r.id)}">Deshacer</button>
+        <button class="ghost" data-delrent="${escapeHtml(r.id)}">Borrar</button>
       </div></div>`;
     ulVen.appendChild(li);
   });
@@ -677,22 +1075,26 @@ function renderRentabilidad(){
 }
 
 // FECHAS IMPORTANTES
-function loadFechasImp(){try{return JSON.parse(localStorage.getItem(FECHASIMP_KEY)||'[]');}catch{return [];}}
-function saveFechasImp(){localStorage.setItem(FECHASIMP_KEY,JSON.stringify(fechasImp));}
-function onSaveFechaImp(){
+async function onSaveFechaImp(){
   const d=$("fechaImpDate").value,desc=$("fechaImpDesc").value.trim();
   if(!d){showToast("Elegí una fecha","error");return;}
   if(!desc){showToast("Escribí una descripción","error");return;}
-  fechasImp.unshift({id:crypto.randomUUID(),date:d,description:desc});
-  fechasImp.sort((a,b)=>a.date.localeCompare(b.date));
-  saveFechasImp();$("fechaImpDesc").value="";renderFechasImpList();updateBellDot();showToast("Fecha guardada ✅","success");
+  const previous=editingDate;
+  const record={...previous,id:previous?.id??crypto.randomUUID(),date:d,description:desc};
+  if(await commit(data=>{
+    changeRecord(data,"fechasImp",previous,record);
+    data.fechasImp.sort((a,b)=>a.date.localeCompare(b.date));
+  },"btnSaveFechaImp")){
+    resetImportantDate();
+    showToast("Fecha guardada ✅");
+  }
 }
 function renderFechasImpList(){
   const ul=$("fechasImpList");if(!ul)return;ul.innerHTML="";
   $("fechasImpEmpty").style.display=fechasImp.length?"none":"";
   fechasImp.forEach(f=>{
     const li=document.createElement("li");li.className="item";
-    li.innerHTML=`<div class="itemTop"><div><strong>${escapeHtml(f.description)}</strong><div class="muted">${f.date}</div></div><div class="actions"><button class="ghost" data-editfimp="${f.id}">Editar</button><button class="ghost" data-delfimp="${f.id}">Borrar</button></div></div>`;
+    li.innerHTML=`<div class="itemTop"><div><strong>${escapeHtml(f.description)}</strong><div class="muted">${escapeHtml(f.date)}</div></div><div class="actions"><button class="ghost" data-editfimp="${escapeHtml(f.id)}">Editar</button><button class="ghost" data-delfimp="${escapeHtml(f.id)}">Borrar</button></div></div>`;
     ul.appendChild(li);
   });
   ul.querySelectorAll("button[data-editfimp]").forEach(b=>b.onclick=()=>editFechaImp(b.getAttribute("data-editfimp")));
@@ -700,12 +1102,22 @@ function renderFechasImpList(){
 }
 function editFechaImp(id){
   const f=fechasImp.find(x=>x.id===id);if(!f)return;
+  editingDate=f;
   $("fechaImpDate").value=f.date;$("fechaImpDesc").value=f.description;
-  fechasImp=fechasImp.filter(x=>x.id!==id);saveFechasImp();renderFechasImpList();updateBellDot();
+  $("btnSaveFechaImp").textContent="Actualizar fecha";
+  $("btnCancelFechaImp").hidden=false;
+  $("fechaImpDesc").focus();
+}
+function resetImportantDate(cancelled=false){
+  editingDate=null;
+  if(cancelled) $("fechaImpDate").value=todayISO();
+  $("fechaImpDesc").value="";
+  $("btnSaveFechaImp").textContent="Guardar";
+  $("btnCancelFechaImp").hidden=true;
 }
 function deleteFechaImp(id){
-  if(!confirm("¿Borrar esta fecha importante?"))return;
-  fechasImp=fechasImp.filter(f=>f.id!==id);saveFechasImp();renderFechasImpList();updateBellDot();
+  const record=fechasImp.find(f=>f.id===id);
+  if(record&&confirm("¿Borrar esta fecha importante?")) commit(data=>changeRecord(data,"fechasImp",record,null));
 }
 function getProximasFechas(){
   const hoy=new Date(todayISO()+"T00:00:00");
@@ -739,7 +1151,7 @@ function renderBellDropdown(){
     const fd=new Date(f.date+"T00:00:00");
     const dias=Math.round((fd-hoy)/86400000);
     const cuando=dias===0?"hoy":dias===1?"mañana":`en ${dias} días`;
-    return `<div style="padding:8px 0;border-top:1px solid var(--stroke);"><strong>${escapeHtml(f.description)}</strong><div class="muted" style="font-size:12px;">${cuando} • ${f.date}</div></div>`;
+    return `<div style="padding:8px 0;border-top:1px solid var(--stroke);"><strong>${escapeHtml(f.description)}</strong><div class="muted" style="font-size:12px;">${cuando} • ${escapeHtml(f.date)}</div></div>`;
   }).join("");
 }
 function updateBellDot(){
@@ -748,52 +1160,103 @@ function updateBellDot(){
 }
 
 // COPIA DE SEGURIDAD (BACKUP)
-function exportBackup(){
-  const data={
-    version:1,
-    exportDate:new Date().toISOString(),
-    gastos:loadGastos(),
-    settings:loadSettings(),
-    methods:loadMethods(),
-    rates:loadRatesCache(),
-    eventos:loadEventos(),
-    ingresos:loadIngresos(),
-    fechasImp:loadFechasImp(),
-    rentabilidad:loadRentabilidad()
-  };
+function backupDocument(state,exportDate=new Date().toISOString()){
+  return {version:2,exportDate,...state.data};
+}
+
+function downloadBackup(data,label){
   const blob=new Blob([JSON.stringify(data,null,2)],{type:"application/json"});
   const url=URL.createObjectURL(blob);
   const a=document.createElement("a");
   a.href=url;
-  a.download=`gastos-backup-${todayISO()}.json`;
+  a.download=`gastos-backup-${label}${todayISO()}.json`;
   document.body.appendChild(a);
   a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
-function importBackup(ev){
-  const file=ev.target.files&&ev.target.files[0];
-  if(!file)return;
-  const reader=new FileReader();
-  reader.onload=()=>{
-    let data;
-    try{data=JSON.parse(reader.result);}catch{showToast("El archivo no es un backup válido","error");return;}
-    if(!confirm("Esto va a REEMPLAZAR todos los datos actuales con los del backup. ¿Continuar?"))return;
-    if(Array.isArray(data.gastos)){gastos=data.gastos;saveGastos();}
-    if(data.settings){settings=data.settings;saveSettings(settings);}
-    if(Array.isArray(data.methods)){methods=data.methods;saveMethods(methods);}
-    if(data.rates){rates=data.rates;localStorage.setItem(RATES_KEY,JSON.stringify(rates));}
-    if(Array.isArray(data.eventos)){eventos=data.eventos;saveEventos();}
-    if(Array.isArray(data.ingresos)){ingresos=data.ingresos;saveIngresos();}
-    if(Array.isArray(data.fechasImp)){fechasImp=data.fechasImp;saveFechasImp();}
-    if(Array.isArray(data.rentabilidad)){rentabilidad=data.rentabilidad;saveRentabilidad();}
-    renderCatDatalist();renderMethodsSelect();renderMethodsManager();renderRates();
-    updatePreview();renderList();renderCalendar();renderDayDetails();renderMonth();
-    renderEventsList();renderIngresosList();renderFechasImpList();renderRentabilidad();updateBellDot();
-    $("inputImportBackup").value="";
-    showToast("Datos restaurados correctamente ✅","success");
-  };
-  reader.readAsText(file);
+
+async function exportBackup(){
+  try{ downloadBackup(backupDocument(await GastosStorage.read()),""); }
+  catch(error){ showToast(error.message,"error"); }
+}
+
+function exportLegacyBackup(){
+  try{ downloadBackup(GastosStorage.legacyBackup(),"anterior-"); }
+  catch(error){
+    try{
+      downloadBackup({exportDate:new Date().toISOString(),datosAnteriores:GastosStorage.legacyRaw()},"recuperacion-");
+      showToast("Exportamos los datos anteriores sin procesar para poder revisarlos.");
+    }catch{ showToast(error.message,"error"); }
+  }
+}
+
+async function importBackup(event){
+  const input=event.target, file=input.files?.[0];
+  input.value="";
+  if(!file) return;
+  try{
+    const backup=GastosStorage.parseBackup(await file.text());
+    const current=await GastosStorage.read();
+    showBackupPreview(backup,current,"import");
+  }catch(error){ showToast(error.message,"error"); }
+}
+
+async function previewPreviousBackup(){
+  try{
+    const base=await GastosStorage.read();
+    const previous=await GastosStorage.previous();
+    const current=await GastosStorage.read();
+    if(base.revision!==current.revision) throw new Error("Los datos cambiaron. Volvé a abrir la copia previa.");
+    if(!previous) throw new Error("No hay una copia previa.");
+    const backup=backupDocument(previous,previous.capturedAt);
+    showBackupPreview(backup,current,current.canUndo?"undo":"previous");
+  }catch(error){ showToast(error.message,"error"); }
+}
+
+function showBackupPreview(backup,current,mode){
+  backupDraft={backup,revision:current.revision,mode};
+  $("backupTitle").textContent=mode==="import"?"Revisar copia de seguridad":"Copia anterior a la restauración";
+  $("backupSummary").textContent=`Copia del ${rateDateLabel(backup.exportDate)}. Al confirmar, se reemplazarán las secciones indicadas.`;
+  const sections={gastos:"Gastos",ingresos:"Ingresos",eventos:"Eventos",fechasImp:"Fechas importantes",rentabilidad:"Rentabilidad",methods:"Métodos de pago"};
+  const lines=Object.entries(sections).map(([section,label])=>{
+    const li=document.createElement("li");
+    li.textContent=section in backup?`${label}: ${backup[section].length}`:`${label}: se conservan los registros actuales`;
+    return li;
+  });
+  const other=document.createElement("li");
+  other.textContent="También se reemplazarán las preferencias y la cotización guardada.";
+  $("backupCounts").replaceChildren(...lines,other);
+  $("backupStatus").textContent=mode==="previous"?"Esta restauración también reemplazará los cambios guardados después de la anterior.":"";
+  $("btnConfirmBackup").textContent=mode==="undo"?"Deshacer restauración":"Restaurar copia";
+  $("btnDownloadPrevious").hidden=mode==="import";
+  if(!$("backupDialog").open) $("backupDialog").showModal();
+}
+
+async function confirmBackup(){
+  const draft=backupDraft, button=$("btnConfirmBackup");
+  if(!draft||button.disabled) return;
+  button.disabled=true;
+  $("btnCancelBackup").disabled=true;
+  try{
+    const next=draft.mode==="undo"
+      ?await GastosStorage.undo(draft.revision)
+      :await GastosStorage.restore(draft.backup,draft.revision);
+    acceptSnapshot(next);
+    $("backupDialog").close();
+    showToast(draft.mode==="undo"?"Restauración deshecha.":"Copia restaurada.");
+  }catch(error){
+    if(!$("backupDialog").open) return;
+    const current=await GastosStorage.read().catch(()=>null);
+    if(current && current.revision!==draft.revision){
+      if(draft.mode==="import") showBackupPreview(draft.backup,current,"import");
+      else await previewPreviousBackup();
+    }
+    $("backupStatus").textContent=error.message;
+  }finally{
+    button.disabled=false;
+    $("btnCancelBackup").disabled=false;
+  }
 }
 
 // Toasts
@@ -817,11 +1280,34 @@ function monthISO(d){const off=d.getTimezoneOffset(); return new Date(d.getTime(
 function round2(n){return Math.round((Number(n)+Number.EPSILON)*100)/100;}
 function fmtNum(n){return Number(n).toLocaleString("es-AR",{maximumFractionDigits:2,minimumFractionDigits:0});}
 function fmtARS(n){return Number(n).toLocaleString("es-AR",{style:"currency",currency:"ARS",maximumFractionDigits:2});}
+function formatAmount(currency,amount){return Number.isFinite(amount)?`${currency} ${fmtNum(amount)}`:"—";}
 function fmtUSD(n){return Number(n).toLocaleString("es-AR",{style:"currency",currency:"USD",maximumFractionDigits:2});}
 function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 
 // SW (PWA)
-if("serviceWorker" in navigator){window.addEventListener("load",()=>navigator.serviceWorker.register("sw.js").catch(()=>{}));}
+if("serviceWorker" in navigator){
+  const previousController=navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener("controllerchange",()=>{
+    if(previousController&&$("btnLegacyBackup").hidden) showStorageNotice("Gastos2 se actualizó. Recargá las pestañas que tuvieras abiertas para usar la nueva versión.");
+  });
+  window.addEventListener("load",async()=>{
+    try{
+      const registration=await navigator.serviceWorker.register("sw.js");
+      const showPendingUpdate=()=>{
+        if($("btnLegacyBackup").hidden){
+          showStorageNotice("Hay una actualización de Gastos2 lista. Cerrá las pestañas de la app y volvé a abrirla para aplicarla.");
+        }
+      };
+      if(registration.waiting) showPendingUpdate();
+      registration.addEventListener("updatefound",()=>{
+        const worker=registration.installing;
+        worker?.addEventListener("statechange",()=>{
+          if(worker.state==="installed"&&navigator.serviceWorker.controller) showPendingUpdate();
+        });
+      });
+    }catch(error){ console.warn(error); }
+  });
+}
 
 function addSwipeNavigation(){
   // Swipe izquierda/derecha para cambiar entre Agregar -> Historial -> Mes
