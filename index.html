@@ -240,7 +240,20 @@ button:disabled{opacity:.5; cursor:not-allowed;}
 .expenseActions > button{ width:auto; }
 .expenseActions > .primary{ flex:1; }
 #topPanels{ margin-top:12px; display:grid; gap:12px; }
-#panelRates .row > *{ min-width:0 !important; }
+#panelRates{
+  display:grid;
+  grid-template-columns:minmax(0,1fr) auto auto;
+  grid-template-areas:"title prices update" "meta prices update";
+  align-items:center;
+  gap:4px 16px;
+  margin-bottom:12px;
+}
+#panelRates[hidden]{ display:none; }
+#panelRates h2{ grid-area:title; margin:0; }
+.ratesMeta{ grid-area:meta; display:flex; flex-wrap:wrap; gap:2px 8px; }
+.ratesPrices{ grid-area:prices; display:flex; gap:6px; }
+.ratesPrices .pill{ min-width:0; flex-wrap:wrap; gap:4px; justify-content:center; }
+#btnRefreshRates{ grid-area:update; width:auto; min-height:44px; }
 .settingsContent{ padding-top:12px; }
 .pendingConversion{ color:var(--warning); margin-top:6px; }
 .pendingConversion button{ width:auto; margin-top:6px; }
@@ -330,7 +343,7 @@ dialog::backdrop{ background:rgba(0,0,0,.65); }
 }
 .segmentedChoice > button:disabled{ opacity:.55; cursor:default; }
 .segmentedChoice > button:focus-visible{ outline-offset:-3px; }
-.methodPickerTrigger{
+:is(.methodPickerTrigger,.datePickerTrigger){
   position:relative;
   display:block;
   min-height:50px;
@@ -340,7 +353,7 @@ dialog::backdrop{ background:rgba(0,0,0,.65); }
   overflow:hidden;
   text-overflow:ellipsis;
 }
-.methodPickerTrigger > span{ display:block; overflow:hidden; text-overflow:ellipsis; }
+:is(.methodPickerTrigger,.datePickerTrigger) > span{ display:block; overflow:hidden; text-overflow:ellipsis; }
 .methodPickerTrigger::after{
   content:"";
   position:absolute;
@@ -353,15 +366,16 @@ dialog::backdrop{ background:rgba(0,0,0,.65); }
   transform:rotate(45deg);
 }
 .methodPicker[open]{ display:flex; flex-direction:column; overflow:hidden; }
-.methodPickerHeader{
+.datePicker[open]{ overflow:auto; overscroll-behavior:contain; }
+.pickerHeader{
   display:flex;
   align-items:center;
   justify-content:space-between;
   gap:12px;
   margin-bottom:10px;
 }
-.methodPickerHeader h2{ margin:0; }
-#btnCloseMethodPicker{ width:auto; min-height:44px; }
+.pickerHeader h2{ margin:0; }
+:is(#btnCloseMethodPicker,#btnCloseDatePicker){ width:auto; min-height:44px; }
 #methodOptions{
   display:grid;
   gap:6px;
@@ -393,13 +407,70 @@ dialog::backdrop{ background:rgba(0,0,0,.65); }
   border-width:0 2px 2px 0;
   transform:rotate(45deg);
 }
+.datePickerTrigger::after{
+  content:"";
+  position:absolute;
+  inset-inline-end:13px;
+  inset-block-start:calc(50% - 8px);
+  width:14px;
+  height:15px;
+  border:solid var(--accent2);
+  border-width:4px 1px 1px;
+  border-radius:3px;
+}
+.datePickerNav{
+  display:grid;
+  grid-template-columns:44px minmax(0,1fr) 44px;
+  align-items:center;
+  gap:8px;
+  margin-bottom:10px;
+}
+.datePickerNav button{ min-height:44px; }
+:is(#datePickerPrev,#datePickerNext){ font-size:20px; line-height:1; }
+#datePickerPeriod:disabled{ opacity:1; cursor:default; }
+#datePickerOptions, #datePickerWeekdays:not([hidden]){
+  display:grid;
+  gap:4px;
+}
+#datePickerWeekdays, #datePickerOptions.datePickerDays{ grid-template-columns:repeat(7,minmax(0,1fr)); }
+#datePickerWeekdays{
+  margin-bottom:4px;
+  text-align:center;
+  font-size:12px;
+  color:var(--muted);
+}
+#datePickerOptions.datePickerMonths{ grid-template-columns:repeat(3,minmax(0,1fr)); }
+.datePickerOption{
+  min-width:0;
+  min-height:44px;
+  padding:6px 2px;
+  border-radius:9px;
+}
+.datePickerOption:focus-visible{ outline-offset:-3px; }
+.datePickerOption[aria-current="date"]{ border-color:var(--accent2); }
+.datePickerOption[aria-pressed="true"]{
+  color:#fff;
+  background:var(--accent);
+  border-color:var(--accent2);
+}
+.datePickerActions{ display:flex; gap:8px; margin-top:12px; }
+.datePickerActions button{ min-height:44px; }
+.monthFilter{ margin-bottom:10px; }
 
 body[data-storage="loading"] main{ visibility:hidden; }
 #storageNotice button{ width:auto; margin-top:8px; }
 @media (max-width:600px){
   .expenseFields{ grid-template-columns:repeat(2,minmax(0,1fr)); }
   .expenseActions > .primary{ flex-basis:100%; }
-  dialog.methodPicker{
+  #panelRates{
+    grid-template-columns:minmax(0,1fr) auto;
+    grid-template-areas:"title update" "prices prices" "meta meta";
+    gap:6px 8px;
+    padding:10px;
+  }
+  .ratesPrices .pill{ flex:1 1 0; padding-inline:4px; }
+  #btnRefreshRates{ max-width:120px; padding-inline:8px; }
+  dialog:is(.methodPicker,.datePicker){
     position:fixed;
     inset:auto 0 0;
     width:100%;
@@ -415,11 +486,11 @@ body[data-storage="loading"] main{ visibility:hidden; }
 .btnRow{display:flex; gap:12px; flex-wrap:wrap; margin-top:12px;}
 .btnRow > button{flex:1; width:auto; min-width: 220px;}
 @media (prefers-reduced-motion: no-preference){
-  :is(#topPanels,#viewAdd,#viewList,#viewMonth,#viewEvents,#viewIngresos,#viewRentabilidad,#rentVentaPanel){
+  :is(#panelRates,#topPanels,#viewAdd,#viewList,#viewMonth,#viewEvents,#viewIngresos,#viewRentabilidad,#rentVentaPanel){
     transition:opacity 150ms ease;
   }
   @starting-style{
-    :is(#topPanels,#viewAdd,#viewList,#viewMonth,#viewEvents,#viewIngresos,#viewRentabilidad,#rentVentaPanel){ opacity:0; }
+    :is(#panelRates,#topPanels,#viewAdd,#viewList,#viewMonth,#viewEvents,#viewIngresos,#viewRentabilidad,#rentVentaPanel){ opacity:0; }
   }
   #calTitle.is-month-changed{ animation:month-title 150ms ease-out; }
   @keyframes month-title{
@@ -546,13 +617,26 @@ body[data-storage="loading"] main{ visibility:hidden; }
       <button class="ghost" id="btnLegacyBackup" hidden>Exportar datos anteriores</button>
     </div>
     <main>
+  <section class="card" id="panelRates">
+    <h2>💱 Dólar Blue</h2>
+    <div class="ratesMeta">
+      <div class="muted">Actualizado: <span id="blueUpdated">—</span></div>
+      <div class="muted" id="blueStatus" role="status">Estado: —</div>
+    </div>
+    <div class="ratesPrices">
+      <div class="pill">Compra: <strong id="blueCompra">—</strong></div>
+      <div class="pill">Venta: <strong id="blueVenta">—</strong></div>
+    </div>
+    <button id="btnRefreshRates" aria-label="Actualizar cotización">Actualizar</button>
+  </section>
+
   <section class="card" id="viewAdd">
     <h2>➕ Agregar gasto</h2>
     <div class="expenseFields">
       <div><label for="amount">Monto</label><input type="number" id="amount" inputmode="decimal" placeholder="Ej: 10000" step="0.01"/></div>
       <div><label id="currencyLabel" for="currency">Moneda</label><select id="currency" data-choice="segments"><option value="ARS">ARS</option><option value="USD">USD</option></select></div>
       <div><label for="category">Categoría</label><input id="category" list="catList" placeholder="Ej: Comida"/><datalist id="catList"></datalist></div>
-      <div><label for="date">Fecha</label><input type="date" id="date"/></div>
+      <div><label id="dateLabel" for="date">Fecha</label><input type="date" id="date" data-date-picker/></div>
       <div><label id="methodLabel" for="method">Método (opcional)</label><select id="method" data-choice="picker"></select></div>
       <div><label id="rateTypeLabel" for="rateType">Tipo de cambio</label><select id="rateType" data-choice="segments"><option value="venta" data-choice-label="Venta">Blue VENTA</option><option value="compra" data-choice-label="Compra">Blue COMPRA</option></select></div>
     </div>
@@ -571,21 +655,6 @@ body[data-storage="loading"] main{ visibility:hidden; }
   </section>
 
   <div id="topPanels">
-        <section class="card" id="panelRates">
-          <h2>💱 Dólar Blue (auto)</h2>
-      <div class="row">
-        <div style="flex:1;min-width:200px;"><div class="pill">Compra: <span id="blueCompra">—</span></div></div>
-        <div style="flex:1;min-width:200px;"><div class="pill">Venta: <span id="blueVenta">—</span></div></div>
-      </div>
-      <div class="row" style="margin-top:10px;">
-        <div style="flex:1;">
-          <div class="muted">Actualizado: <span id="blueUpdated">—</span></div>
-          <div class="muted" id="blueStatus">Estado: —</div>
-        </div>
-        <div style="width:220px;"><button id="btnRefreshRates">Actualizar ahora</button></div>
-      </div>
-    </section>
-
     <details class="card" id="panelSettings">
       <summary>⚙️ Preferencias y métodos de pago</summary>
       <div class="settingsContent">
@@ -625,7 +694,7 @@ body[data-storage="loading"] main{ visibility:hidden; }
     </div>
 
     <div class="row" style="margin-top:10px;">
-      <div style="flex:1;min-width:220px;"><label for="filterMonth">Filtrar mes</label><input type="month" id="filterMonth"/></div>
+      <div style="flex:1;min-width:220px;"><label id="filterMonthLabel" for="filterMonth">Filtrar mes</label><input type="month" id="filterMonth" data-date-picker/></div>
       <div style="flex:1;min-width:220px;"><label for="filterText">Buscar</label><input id="filterText" placeholder="comida, antojos, mp..."/></div>
     </div>
 
@@ -680,7 +749,7 @@ body[data-storage="loading"] main{ visibility:hidden; }
     <div class="card subcard" style="margin-top:12px;">
       <h2 style="margin:0 0 10px;font-size:16px;">⭐ Fechas importantes</h2>
       <div class="row" style="align-items:end;">
-        <div style="flex:1;min-width:150px;"><label>Fecha</label><input type="date" id="fechaImpDate"/></div>
+        <div style="flex:1;min-width:150px;"><label id="fechaImpDateLabel" for="fechaImpDate">Fecha</label><input type="date" id="fechaImpDate" data-date-picker/></div>
         <div style="flex:2;min-width:200px;"><label>Descripción</label><input id="fechaImpDesc" placeholder="Cumpleaños, vencimiento, turno..."/></div>
         <div class="editActions" style="margin-top:0;"><button class="ghost" id="btnSaveFechaImp">Guardar</button><button class="ghost" id="btnCancelFechaImp" hidden>Cancelar</button></div>
       </div>
@@ -713,20 +782,20 @@ body[data-storage="loading"] main{ visibility:hidden; }
   <section class="card" id="viewEvents" style="margin-top:12px;display:none;">
     <h2>📅 Eventos</h2>
     <div class="row">
-      <div style="flex:1;min-width:180px;"><label>Fecha</label><input type="date" id="eventDate"/></div>
+      <div style="flex:1;min-width:180px;"><label id="eventDateLabel" for="eventDate">Fecha</label><input type="date" id="eventDate" data-date-picker/></div>
       <div style="flex:1;min-width:180px;"><label>Hora</label><input type="time" id="eventTime"/></div>
       <div style="flex:1;"><label>Descripción</label><input id="eventDescription" placeholder="Saqué el perro..."/></div>
     </div>
     <div class="editActions"><button class="event" id="btnSaveEvent">Guardar evento</button><button class="ghost" id="btnCancelEvent" hidden>Cancelar</button></div>
     <hr>
-    <input type="month" id="filterEventMonth" style="margin-bottom:10px;"/>
+    <div class="monthFilter"><label id="filterEventMonthLabel" for="filterEventMonth">Filtrar mes</label><input type="month" id="filterEventMonth" data-date-picker/></div>
     <ul class="list" id="eventsList"></ul>
   </section>
 
   <section class="card" id="viewIngresos" style="margin-top:12px;display:none;">
     <h2>💰 Ingresos</h2>
     <div class="row">
-      <div style="flex:1;min-width:180px;"><label>Fecha</label><input type="date" id="ingresoDate"/></div>
+      <div style="flex:1;min-width:180px;"><label id="ingresoDateLabel" for="ingresoDate">Fecha</label><input type="date" id="ingresoDate" data-date-picker/></div>
       <div style="flex:1;min-width:140px;"><label id="ingresoCurrencyLabel" for="ingresoCurrency">Moneda</label><select id="ingresoCurrency" data-choice="segments"><option value="ARS">ARS</option><option value="USD">USD</option></select></div>
       <div style="flex:1;min-width:180px;"><label for="ingresoAmount">Monto</label><input type="number" step="0.01" inputmode="decimal" id="ingresoAmount" placeholder="500000"/></div>
       <div style="flex:1;"><label>Descripción</label><input id="ingresoDesc" placeholder="Sueldo, venta..."/></div>
@@ -736,7 +805,7 @@ body[data-storage="loading"] main{ visibility:hidden; }
     <h3>Balance del mes</h3>
     <div id="incomeSummary" class="monthlySummary"></div>
     <hr>
-    <input type="month" id="filterIngresoMonth" style="margin-bottom:10px;"/>
+    <div class="monthFilter"><label id="filterIngresoMonthLabel" for="filterIngresoMonth">Filtrar mes</label><input type="month" id="filterIngresoMonth" data-date-picker/></div>
     <ul class="list" id="ingresosList"></ul>
   </section>
 
@@ -754,7 +823,7 @@ body[data-storage="loading"] main{ visibility:hidden; }
       <h2 style="margin:0 0 10px;font-size:16px;">➕ Registrar producto</h2>
       <div class="row">
         <div style="flex:2;min-width:180px;"><label>Producto</label><input id="rentNombre" placeholder="PS5, iPhone 13..."/></div>
-        <div style="flex:1;min-width:140px;"><label>Fecha compra</label><input type="date" id="rentFechaCompra"/></div>
+        <div style="flex:1;min-width:140px;"><label id="rentFechaCompraLabel" for="rentFechaCompra">Fecha compra</label><input type="date" id="rentFechaCompra" data-date-picker/></div>
       </div>
       <div class="row" style="margin-top:10px;">
         <div style="flex:1;min-width:110px;"><label id="rentCostoCurrencyLabel" for="rentCostoCurrency">Moneda costo</label><select id="rentCostoCurrency" data-choice="segments"><option value="ARS">ARS</option><option value="USD">USD</option></select></div>
@@ -767,7 +836,7 @@ body[data-storage="loading"] main{ visibility:hidden; }
     <div id="rentVentaPanel" class="card subcard" style="margin-top:12px;display:none;">
       <h2 style="margin:0 0 10px;font-size:16px;">💰 Marcar como vendido: <span id="rentVentaNombre"></span></h2>
       <div class="row">
-        <div style="flex:1;min-width:140px;"><label>Fecha venta</label><input type="date" id="rentFechaVenta"/></div>
+        <div style="flex:1;min-width:140px;"><label id="rentFechaVentaLabel" for="rentFechaVenta">Fecha venta</label><input type="date" id="rentFechaVenta" data-date-picker/></div>
         <div style="flex:1;min-width:110px;"><label id="rentVentaCurrencyLabel" for="rentVentaCurrency">Moneda venta</label><select id="rentVentaCurrency" data-choice="segments"><option value="ARS">ARS</option><option value="USD">USD</option></select></div>
         <div style="flex:1;min-width:150px;"><label>Precio de venta</label><input type="number" id="rentPrecioVenta" placeholder="450000"/></div>
       </div>
@@ -796,11 +865,29 @@ body[data-storage="loading"] main{ visibility:hidden; }
 <div id="toastContainer"></div>
 
 <dialog class="card methodPicker" id="methodPicker" aria-labelledby="methodPickerTitle">
-  <div class="methodPickerHeader">
+  <div class="pickerHeader">
     <h2 id="methodPickerTitle">Método de pago</h2>
     <button class="ghost" id="btnCloseMethodPicker" type="button">Cerrar</button>
   </div>
   <div id="methodOptions"></div>
+</dialog>
+
+<dialog class="card datePicker" id="datePicker" aria-labelledby="datePickerTitle">
+  <div class="pickerHeader">
+    <h2 id="datePickerTitle">Elegir fecha</h2>
+    <button class="ghost" id="btnCloseDatePicker" type="button">Cerrar</button>
+  </div>
+  <div class="datePickerNav">
+    <button class="ghost" id="datePickerPrev" type="button" aria-label="Mes anterior">‹</button>
+    <button class="ghost" id="datePickerPeriod" type="button"></button>
+    <button class="ghost" id="datePickerNext" type="button" aria-label="Mes siguiente">›</button>
+  </div>
+  <div id="datePickerWeekdays" aria-hidden="true"><span>L</span><span>M</span><span>M</span><span>J</span><span>V</span><span>S</span><span>D</span></div>
+  <div id="datePickerOptions"></div>
+  <div class="datePickerActions">
+    <button class="ghost" id="datePickerToday" type="button">Hoy</button>
+    <button class="ghost" id="datePickerClear" type="button">Todos los meses</button>
+  </div>
 </dialog>
 
 <dialog class="card" id="conversionDialog" aria-labelledby="conversionTitle">
@@ -811,7 +898,7 @@ body[data-storage="loading"] main{ visibility:hidden; }
   <form id="manualQuote">
     <div class="dialogFields">
       <div><label for="manualRate">Tasa manual (ARS por USD)</label><input id="manualRate" type="number" step="any" inputmode="decimal" required/></div>
-      <div><label for="manualRateDate">Fecha de la cotización</label><input id="manualRateDate" type="date" required/></div>
+      <div><label id="manualRateDateLabel" for="manualRateDate">Fecha de la cotización</label><input id="manualRateDate" type="date" data-date-picker required/></div>
     </div>
     <div class="dialogActions"><button class="primary" id="btnUseManualQuote">Usar tasa manual</button><button class="ghost" id="btnCancelConversion" type="button">Cancelar</button></div>
   </form>
@@ -830,4 +917,4 @@ body[data-storage="loading"] main{ visibility:hidden; }
   </div>
 </dialog>
 
-<script src="finance.js?v=8"></script><script src="storage.js?v=8"></script><script src="app.js?v=8"></script></body></html>
+<script src="finance.js?v=9"></script><script src="storage.js?v=9"></script><script src="app.js?v=9"></script></body></html>

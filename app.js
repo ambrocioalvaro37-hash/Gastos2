@@ -64,15 +64,15 @@ async function init(){
   });
 
   // Defaults
-  $("date").value=todayISO();
-  $("filterMonth").value=monthISO(new Date());
-  $("eventDate").value=todayISO();
+  setChoiceValue("date",todayISO());
+  setChoiceValue("filterMonth",monthISO(new Date()));
+  setChoiceValue("eventDate",todayISO());
   $("eventTime").value=getCurrentTime();
-  $("ingresoDate").value=todayISO();
-  $("filterEventMonth").value=monthISO(new Date());
-  $("filterIngresoMonth").value=monthISO(new Date());
-  $("fechaImpDate").value=todayISO();
-  $("rentFechaCompra").value=todayISO();
+  setChoiceValue("ingresoDate",todayISO());
+  setChoiceValue("filterEventMonth",monthISO(new Date()));
+  setChoiceValue("filterIngresoMonth",monthISO(new Date()));
+  setChoiceValue("fechaImpDate",todayISO());
+  setChoiceValue("rentFechaCompra",todayISO());
 
   // Settings
   setChoiceValue("defaultRateType",settings.defaultRateType);
@@ -116,7 +116,7 @@ async function init(){
   $("calToday").onclick=()=>{const t=new Date();calCurrent=new Date(t.getFullYear(),t.getMonth(),1);calSelectedISO=todayISO();renderCalendar();renderMonth();renderDayDetails();};
 
   // Mes -> Historial
-  $("btnDayToHistory").onclick=()=>{historyDayISO=calSelectedISO;$("filterMonth").value=historyDayISO.slice(0,7);$("filterText").value="";showView("list");renderList();};
+  $("btnDayToHistory").onclick=()=>{historyDayISO=calSelectedISO;setChoiceValue("filterMonth",historyDayISO.slice(0,7));$("filterText").value="";showView("list");renderList();};
 
   // Historial -> Mes
   $("btnHistoryToMonth").onclick=()=>{const m=$("filterMonth").value||monthISO(new Date());const [y,mo]=m.split("-").map(Number);calCurrent=new Date(y,mo-1,1);if(historyDayISO)calSelectedISO=historyDayISO;showView("month");renderCalendar();renderMonth();renderDayDetails();};
@@ -153,6 +153,7 @@ async function init(){
 
   // Inicial
   initChoices();
+  initDatePicker();
   applyDefaultRateType();
   renderApp();
   showView("add");
@@ -284,6 +285,7 @@ function showView(which){
   document.body.setAttribute("data-view", which);
   const top=document.getElementById("topPanels");
   if(top) top.style.display=(which==="add")?"":"none";
+  $("panelRates").style.display=(which==="add")?"":"none";
   $("viewAdd").style.display=(which==="add")?"block":"none";
   $("viewList").style.display=(which==="list")?"block":"none";
   $("viewMonth").style.display=(which==="month")?"block":"none";
@@ -354,10 +356,13 @@ function setChoiceValue(id,value){
   syncChoice(select);
 }
 function chooseOption(select,option){
-  if(select.disabled||option.disabled||option.selected) return;
-  select.value=option.value;
-  select.dispatchEvent(new Event("input",{bubbles:true}));
-  select.dispatchEvent(new Event("change",{bubbles:true}));
+  if(!option.disabled) chooseValue(select,option.value);
+}
+function chooseValue(input,value){
+  if(input.disabled||input.value===value) return;
+  input.value=value;
+  input.dispatchEvent(new Event("input",{bubbles:true}));
+  input.dispatchEvent(new Event("change",{bubbles:true}));
 }
 function mountChoice(select,label,control,sync,focusCurrent){
   choiceSync.set(select,sync);
@@ -481,6 +486,167 @@ function createMethodPicker(select,label){
   mountChoice(select,label,trigger,sync,()=>trigger.focus());
 }
 
+function civilDate(year,month,day=1){
+  const date=new Date(0);
+  date.setUTCFullYear(year,month,day);
+  return date;
+}
+function parseCivilDate(value){
+  const [year,month,day=1]=value.split("-").map(Number);
+  return civilDate(year,month-1,day);
+}
+function initDatePicker(){
+  const dialog=$("datePicker");
+  if(typeof dialog?.showModal!=="function") return;
+  const title=$("datePickerTitle"), previous=$("datePickerPrev"), next=$("datePickerNext");
+  const period=$("datePickerPeriod"), weekdays=$("datePickerWeekdays"), options=$("datePickerOptions");
+  const todayButton=$("datePickerToday"), clearButton=$("datePickerClear");
+  options.setAttribute("role","group");
+  clearButton.textContent="Todos los meses";
+  const dateValue=new Intl.DateTimeFormat("es-AR",{day:"2-digit",month:"2-digit",year:"numeric",timeZone:"UTC"});
+  const dayName=new Intl.DateTimeFormat("es-AR",{dateStyle:"full",timeZone:"UTC"});
+  const monthName=new Intl.DateTimeFormat("es-AR",{month:"long",year:"numeric",timeZone:"UTC"});
+  const monthShort=new Intl.DateTimeFormat("es-AR",{month:"short",timeZone:"UTC"});
+  const capitalize=value=>value.charAt(0).toUpperCase()+value.slice(1);
+  let active;
+
+  function render(focusValue){
+    const {input,cursor,showMonths}=active;
+    const monthOnly=input.type==="month";
+    const year=cursor.getUTCFullYear(), month=cursor.getUTCMonth();
+    const today=todayISO().slice(0,showMonths?7:10);
+    const periodLabel=showMonths?String(year):capitalize(monthName.format(cursor));
+    title.textContent=monthOnly?"Elegir mes":"Elegir fecha";
+    period.textContent=periodLabel;
+    period.disabled=monthOnly;
+    if(monthOnly){
+      period.removeAttribute("aria-pressed");
+      period.removeAttribute("aria-label");
+    }else{
+      period.setAttribute("aria-pressed",String(showMonths));
+      period.setAttribute("aria-label",`${periodLabel}, ${showMonths?"mostrar días":"elegir mes y año"}`);
+    }
+    previous.setAttribute("aria-label",showMonths?"Año anterior":"Mes anterior");
+    next.setAttribute("aria-label",showMonths?"Año siguiente":"Mes siguiente");
+    previous.disabled=year===1&&(showMonths||month===0);
+    next.disabled=year===9999&&(showMonths||month===11);
+    todayButton.textContent=monthOnly?"Este mes":"Hoy";
+    clearButton.hidden=!monthOnly;
+    weekdays.hidden=showMonths;
+    options.className=showMonths?"datePickerMonths":"datePickerDays";
+    options.setAttribute("aria-label",showMonths?"Meses del año":"Días del mes");
+
+    const count=showMonths?12:civilDate(year,month+1,0).getUTCDate();
+    const buttons=Array.from({length:count},(_,index)=>{
+      const date=showMonths?civilDate(year,index):civilDate(year,month,index+1);
+      const value=date.toISOString().slice(0,showMonths?7:10);
+      const selected=showMonths?input.value.startsWith(value):input.value===value;
+      const button=document.createElement("button");
+      button.className="datePickerOption";
+      button.type="button";
+      button.value=value;
+      button.tabIndex=-1;
+      button.textContent=showMonths?capitalize(monthShort.format(date)):String(index+1);
+      button.setAttribute("aria-label",showMonths?monthName.format(date):dayName.format(date));
+      button.setAttribute("aria-pressed",String(selected));
+      if(value===today) button.setAttribute("aria-current","date");
+      if(!showMonths&&index===0) button.style.gridColumnStart=(date.getUTCDay()+6)%7+1;
+      return button;
+    });
+    const tabbable=buttons.find(button=>button.value===focusValue)||
+      buttons.find(button=>button.getAttribute("aria-pressed")==="true")||
+      buttons.find(button=>button.value===today)||buttons[0];
+    tabbable.tabIndex=0;
+    options.replaceChildren(...buttons);
+    if(focusValue) tabbable.focus();
+  }
+
+  function select(value){
+    chooseValue(active.input,value);
+    dialog.close();
+  }
+  function movePeriod(direction){
+    const {cursor,showMonths}=active;
+    const year=cursor.getUTCFullYear(), month=cursor.getUTCMonth();
+    active.cursor=showMonths?civilDate(year+direction,month):civilDate(year,month+direction);
+    render();
+  }
+  previous.onclick=()=>movePeriod(-1);
+  next.onclick=()=>movePeriod(1);
+  period.onclick=()=>{
+    active.showMonths=!active.showMonths;
+    render();
+  };
+  todayButton.onclick=()=>select(todayISO().slice(0,active.input.type==="month"?7:10));
+  clearButton.onclick=()=>select("");
+  $("btnCloseDatePicker").onclick=()=>dialog.close();
+  options.onclick=event=>{
+    const button=event.target.closest(".datePickerOption");
+    if(!button) return;
+    if(!active.showMonths||active.input.type==="month"){
+      select(button.value);
+    }else{
+      active.cursor=parseCivilDate(button.value);
+      active.showMonths=false;
+      render();
+      options.querySelector('[tabindex="0"]').focus();
+    }
+  };
+  options.onkeydown=event=>{
+    const button=event.target.closest(".datePickerOption");
+    if(!button) return;
+    const step=active.showMonths?3:7;
+    const offset={ArrowLeft:-1,ArrowRight:1,ArrowUp:-step,ArrowDown:step}[event.key];
+    if(!offset) return;
+    event.preventDefault();
+    const date=parseCivilDate(button.value);
+    if(active.showMonths) date.setUTCMonth(date.getUTCMonth()+offset);
+    else date.setUTCDate(date.getUTCDate()+offset);
+    if(date.getUTCFullYear()<1||date.getUTCFullYear()>9999) return;
+    active.cursor=date;
+    render(date.toISOString().slice(0,active.showMonths?7:10));
+  };
+  dialog.addEventListener("close",()=>{
+    if(dialog.open||!active) return;
+    active.trigger.setAttribute("aria-expanded","false");
+    active.trigger.focus();
+    active=null;
+  });
+
+  for(const input of document.querySelectorAll("input[data-date-picker]")){
+    const label=input.labels[0];
+    if(!label) continue;
+    const monthOnly=input.type==="month";
+    const trigger=document.createElement("button"), value=document.createElement("span");
+    trigger.type="button";
+    trigger.className="datePickerTrigger";
+    if(!label.id) label.id=`${input.id}Label`;
+    value.id=`${input.id}ChoiceValue`;
+    trigger.appendChild(value);
+    trigger.setAttribute("aria-labelledby",`${label.id} ${value.id}`);
+    trigger.setAttribute("aria-haspopup","dialog");
+    trigger.setAttribute("aria-controls",dialog.id);
+    trigger.setAttribute("aria-expanded","false");
+    const sync=()=>{
+      const date=input.value?parseCivilDate(input.value):null;
+      value.textContent=date?monthOnly?capitalize(monthName.format(date)):dateValue.format(date):monthOnly?"Todos los meses":"Elegir fecha";
+      trigger.disabled=input.disabled;
+    };
+    trigger.onclick=()=>{
+      if(dialog.open) return;
+      active?.trigger.setAttribute("aria-expanded","false");
+      const date=parseCivilDate(input.value||todayISO());
+      active={input,trigger,cursor:civilDate(date.getUTCFullYear(),date.getUTCMonth()),showMonths:monthOnly};
+      render();
+      dialog.showModal();
+      trigger.setAttribute("aria-expanded","true");
+      options.querySelector('[tabindex="0"]').focus();
+    };
+    mountChoice(input,label,trigger,sync,()=>trigger.focus());
+    if(input.id==="manualRateDate") input.required=false;
+  }
+}
+
 // Methods
 function renderMethodsSelect(){
   const sel=$("method"), selected=sel.value;
@@ -524,7 +690,7 @@ function resetFormKeepPrefs(){
   $("amount").value=""; $("category").value=""; $("note").value="";
   setChoiceValue("method","");
   setChoiceValue("currency","ARS");
-  $("date").value=todayISO(); applyDefaultRateType(); updatePreview();
+  setChoiceValue("date",todayISO()); applyDefaultRateType(); updatePreview();
 }
 function resetExpense(){
   expenseFormRevision++;
@@ -612,7 +778,7 @@ function editGasto(id){
   editingExpense=g; clearExpenseSaved();
   $("btnCancelExpense").hidden=false;
   renderMethodsSelect();
-  $("date").value=g.date; $("amount").value=g.amount;
+  setChoiceValue("date",g.date); $("amount").value=g.amount;
   $("category").value=g.category; $("note").value=g.note||"";
   setChoiceValue("currency",g.currency);
   setChoiceValue("method",g.method||"");
@@ -693,6 +859,7 @@ function openConversion(target,id){
   $("conversionOffer").innerHTML=quote?quoteLabel(quote):"Sin cotización disponible con fecha.";
   $("btnUseAvailableQuote").hidden=!quote;
   $("manualQuote").reset();
+  syncChoice($("manualRateDate"));
   $("conversionStatus").textContent="";
   $("conversionDialog").showModal();
 }
@@ -703,6 +870,7 @@ function submitManualQuote(event){
   const value=rateValue($("manualRate").value), date=$("manualRateDate").value;
   if(!value||!rateDateLabel(date)){
     $("conversionStatus").textContent="Ingresá una tasa mayor a cero y una fecha válida.";
+    if(value&&!date) $("manualRateDateChoiceValue")?.parentElement.focus();
     return;
   }
   completeConversion({
@@ -990,7 +1158,7 @@ function renderEventsList(){
 function editEvento(id){
   const e=eventos.find(x=>x.id===id);if(!e)return;
   editingEvent=e;
-  $("eventDate").value=e.date;$("eventTime").value=e.time||"";$("eventDescription").value=e.description;
+  setChoiceValue("eventDate",e.date);$("eventTime").value=e.time||"";$("eventDescription").value=e.description;
   $("btnSaveEvent").textContent="Actualizar evento";
   $("btnCancelEvent").hidden=false;
   $("eventDescription").focus();
@@ -998,7 +1166,7 @@ function editEvento(id){
 function resetEvent(cancelled=false){
   editingEvent=null;
   if(cancelled){
-    $("eventDate").value=todayISO();
+    setChoiceValue("eventDate",todayISO());
     $("eventTime").value=getCurrentTime();
   }
   $("eventDescription").value="";
@@ -1040,7 +1208,7 @@ function renderIngresosList(){
 function editIngreso(id){
   const ing=ingresos.find(x=>x.id===id);if(!ing)return;
   editingIncome=ing;
-  $("ingresoDate").value=ing.date;$("ingresoAmount").value=ing.amount;$("ingresoDesc").value=ing.description;
+  setChoiceValue("ingresoDate",ing.date);$("ingresoAmount").value=ing.amount;$("ingresoDesc").value=ing.description;
   setChoiceValue("ingresoCurrency",ing.currency||"ARS");
   $("btnSaveIngreso").textContent="Actualizar ingreso";
   $("btnCancelIngreso").hidden=false;
@@ -1049,7 +1217,7 @@ function editIngreso(id){
 function resetIncome(cancelled=false){
   editingIncome=null;
   if(cancelled){
-    $("ingresoDate").value=todayISO();
+    setChoiceValue("ingresoDate",todayISO());
     setChoiceValue("ingresoCurrency","ARS");
   }
   $("ingresoAmount").value="";
@@ -1122,7 +1290,7 @@ function startVenta(id){
   sellingItem=rentabilidad.find(item=>item.id===id);
   if(!sellingItem) return;
   $("rentVentaNombre").textContent=sellingItem.nombre;
-  $("rentFechaVenta").value=todayISO();
+  setChoiceValue("rentFechaVenta",todayISO());
   setChoiceValue("rentVentaCurrency","ARS");
   $("rentPrecioVenta").value="";
   $("rentVentaPanel").style.display="block";
@@ -1254,14 +1422,14 @@ function renderFechasImpList(){
 function editFechaImp(id){
   const f=fechasImp.find(x=>x.id===id);if(!f)return;
   editingDate=f;
-  $("fechaImpDate").value=f.date;$("fechaImpDesc").value=f.description;
+  setChoiceValue("fechaImpDate",f.date);$("fechaImpDesc").value=f.description;
   $("btnSaveFechaImp").textContent="Actualizar fecha";
   $("btnCancelFechaImp").hidden=false;
   $("fechaImpDesc").focus();
 }
 function resetImportantDate(cancelled=false){
   editingDate=null;
-  if(cancelled) $("fechaImpDate").value=todayISO();
+  if(cancelled) setChoiceValue("fechaImpDate",todayISO());
   $("fechaImpDesc").value="";
   $("btnSaveFechaImp").textContent="Guardar";
   $("btnCancelFechaImp").hidden=true;
@@ -1488,9 +1656,10 @@ function addSwipeNavigation(){
   }, {passive:true});
 
   document.addEventListener("touchend", (e)=>{
-    // Si terminó en un input/selector, no cambiar de vista
+    // Los diálogos y los selectores manejan sus propios gestos.
     const target = e.target;
-    if(isFormEl(target) || (target && target.closest && target.closest("input, textarea, select, .actions"))) return;
+    if(document.querySelector("dialog[open]")||isFormEl(target)||
+      target?.closest?.("input, textarea, select, .actions, .datePickerTrigger, .segmentedChoice, .methodPickerTrigger")) return;
 
     const dt = Date.now() - startT;
     if(dt > MAX_TIME) return;
