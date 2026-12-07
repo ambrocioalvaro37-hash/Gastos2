@@ -64,6 +64,26 @@
   function positive(value){
     return amount(value) && value>0;
   }
+  function signedMoney(value){
+    if(!Number.isFinite(value)) return false;
+    const cents=Math.round(value*100);
+    return Number.isSafeInteger(cents)&&cents/100===value;
+  }
+  function availableMoney(value){
+    const field="dinero disponible";
+    check(object(value)&&Object.keys(value).length===2,field);
+    for(const currency of ["ARS","USD"]){
+      check(Object.hasOwn(value,currency),field);
+      const entry=value[currency];
+      if(entry===null) continue;
+      check(object(entry)&&Object.keys(entry).length===3&&date(entry.date)&&entry.date>="0001-01-01"
+        &&signedMoney(entry.amount)&&signedMoney(entry.recorded),`${field} en ${currency}`);
+    }
+    return value;
+  }
+  function withAvailableMoney(data){
+    return Object.hasOwn(data,"availableMoney") ? data : {...data,availableMoney:{ARS:null,USD:null}};
+  }
   function optional(value,validate){
     return value==null || validate(value);
   }
@@ -178,6 +198,7 @@
     if(!legacy || Object.hasOwn(value,"rentabilidad")){
       backup.rentabilidad = records(value.rentabilidad,"rentabilidad",(entry,field) => rental(entry,field,legacy));
     }
+    if(Object.hasOwn(value,"availableMoney")) backup.availableMoney = availableMoney(value.availableMoney);
     return structuredClone(backup);
   }
 
@@ -257,7 +278,7 @@
   function snapshot(current){
     return {
       revision:current.revision,
-      data:current.data,
+      data:withAvailableMoney(current.data),
       capturedAt:current.capturedAt,
       migratedLegacy:current.migratedLegacy===true,
       canUndo:current.undoRevision===current.revision,
@@ -266,7 +287,9 @@
   }
 
   function pickData(backup){
-    return Object.fromEntries(sections.map(section => [section,backup[section]]));
+    const data=Object.fromEntries(sections.map(section => [section,backup[section]]));
+    if(Object.hasOwn(backup,"availableMoney")) data.availableMoney=backup.availableMoney;
+    return withAvailableMoney(data);
   }
 
   function ready(){
@@ -348,13 +371,14 @@
 
   function update(mutator, preserveUndo=false){
     return change((current,store,finish) => {
-      const data = structuredClone(current.data);
+      const data = structuredClone(withAvailableMoney(current.data));
       const changed = mutator(data);
       if(changed===false){
         finish({current, changed:false});
         return;
       }
       if(changed && typeof changed.then==="function") throw new TypeError("La operación de guardado debe ser sincrónica.");
+      availableMoney(data.availableMoney);
       const revision = current.revision+1;
       const undoRevision = preserveUndo && current.undoRevision===current.revision
         ? revision
@@ -396,7 +420,7 @@
       request.onsuccess = guard(() => {
         if(!request.result) throw new Error("No hay una copia anterior para recuperar.");
         store.delete("previous");
-        commit(store,finish,{...current, revision:current.revision+1, data:request.result.data, undoRevision:null});
+        commit(store,finish,{...current, revision:current.revision+1, data:withAvailableMoney(request.result.data), undoRevision:null});
       });
     });
   }

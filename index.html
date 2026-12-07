@@ -259,6 +259,22 @@ button:disabled{opacity:.5; cursor:not-allowed;}
 .pendingConversion button{ width:auto; margin-top:6px; }
 .financial-positive, .financial-income{ color:var(--good); }
 .financial-negative{ color:var(--danger); }
+.availableMoney{
+  margin-bottom:18px;
+  padding:14px;
+  border:1px solid rgba(45,212,191,.27);
+  border-radius:var(--radius);
+  background:rgba(45,212,191,.04);
+}
+.availableMoney h3, .incomeFormTitle{ margin:0 0 7px; font-size:16px; }
+.availableMoney p{ margin:0 0 12px; }
+.availableMoneyGrid{ display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+.availableMoneyCard{ min-width:0; display:grid; gap:8px; padding:10px; border:1px solid var(--stroke); border-radius:12px; background:var(--bg0); }
+.availableMoneyCard output{ font-size:17px; font-weight:700; overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
+.availableMoneyCard .muted{ align-self:end; }
+.availableMoneyCard button{ min-height:44px; padding:6px; font-size:12px; }
+#availableMoneyInput{ font-variant-numeric:tabular-nums; }
+#availableMoneyStatus:not(:empty){ color:var(--danger); }
 .monthlySummary{ margin-top:12px; }
 .monthlyRows{ display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
 .monthlyRows section{ background:var(--bg0); border:1px solid var(--stroke); border-radius:12px; padding:10px; }
@@ -506,7 +522,7 @@ body[data-storage="loading"] main{ visibility:hidden; }
   }
   .ratesPrices .pill{ flex:1 1 0; padding-inline:4px; }
   #btnRefreshRates{ max-width:120px; padding-inline:8px; }
-  dialog:is(.methodPicker,.datePicker,.timePicker){
+  dialog:is(.methodPicker,.datePicker,.timePicker,.availableMoneyDialog){
     position:fixed;
     inset:auto 0 0;
     width:100%;
@@ -830,6 +846,25 @@ body[data-storage="loading"] main{ visibility:hidden; }
 
   <section class="card" id="viewIngresos" style="margin-top:12px;display:none;">
     <h2>💰 Ingresos</h2>
+    <section class="availableMoney" aria-labelledby="availableMoneyTitle">
+      <h3 id="availableMoneyTitle">Dinero disponible</h3>
+      <p class="muted">Cargá cuánto tenés hoy. Los próximos ingresos y gastos ajustarán este saldo.</p>
+      <div class="availableMoneyGrid">
+        <div class="availableMoneyCard">
+          <span id="availableARSLabel">Pesos</span>
+          <output id="availableARS" aria-labelledby="availableARSLabel">—</output>
+          <div class="muted" id="availableARSDate">Sin cargar</div>
+          <button class="ghost" type="button" id="btnAvailableARS">Cargar saldo</button>
+        </div>
+        <div class="availableMoneyCard">
+          <span id="availableUSDLabel">Dólares</span>
+          <output id="availableUSD" aria-labelledby="availableUSDLabel">—</output>
+          <div class="muted" id="availableUSDDate">Sin cargar</div>
+          <button class="ghost" type="button" id="btnAvailableUSD">Cargar saldo</button>
+        </div>
+      </div>
+    </section>
+    <h3 class="incomeFormTitle">Registrar ingreso</h3>
     <div class="row">
       <div style="flex:1;min-width:180px;"><label id="ingresoDateLabel" for="ingresoDate">Fecha</label><input type="date" id="ingresoDate" data-date-picker/></div>
       <div style="flex:1;min-width:140px;"><label id="ingresoCurrencyLabel" for="ingresoCurrency">Moneda</label><select id="ingresoCurrency" data-choice="segments"><option value="ARS">ARS</option><option value="USD">USD</option></select></div>
@@ -945,6 +980,20 @@ body[data-storage="loading"] main{ visibility:hidden; }
   </form>
 </dialog>
 
+<dialog class="card availableMoneyDialog" id="availableMoneyDialog" aria-labelledby="availableMoneyDialogTitle">
+  <h2 id="availableMoneyDialogTitle">Ajustar dinero disponible</h2>
+  <form id="availableMoneyForm">
+    <p id="availableMoneyHelp" class="muted">Incluí en este monto los ingresos y gastos de hoy que ya registraste.</p>
+    <label id="availableMoneyInputLabel" for="availableMoneyInput">Saldo actual</label>
+    <input id="availableMoneyInput" type="text" inputmode="decimal" autocomplete="off" placeholder="Ej: 80000,50" aria-describedby="availableMoneyHelp availableMoneyStatus"/>
+    <p id="availableMoneyStatus" class="muted dialogStatus" role="status"></p>
+    <div class="dialogActions">
+      <button class="ghost" id="btnCancelAvailableMoney" type="button">Cancelar</button>
+      <button class="primary" id="btnSaveAvailableMoney" type="submit">Guardar saldo</button>
+    </div>
+  </form>
+</dialog>
+
 <dialog class="card" id="conversionDialog" aria-labelledby="conversionTitle">
   <h2 id="conversionTitle">Completar conversión</h2>
   <div id="conversionEntry"></div>
@@ -972,4 +1021,4 @@ body[data-storage="loading"] main{ visibility:hidden; }
   </div>
 </dialog>
 
-<script src="finance.js?v=10"></script><script src="storage.js?v=10"></script><script src="app.js?v=10"></script></body></html>
+<script src="finance.js?v=11"></script><script src="storage.js?v=11"></script><script src="app.js?v=11"></script></body></html>

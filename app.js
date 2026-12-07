@@ -8,7 +8,7 @@ let gastos=[], settings={}, rates={}, methods=[];
 let ratesOnline=false;
 let eventos=[], ingresos=[], fechasImp=[], rentabilidad=[];
 let snapshot=null, editingExpense=null, editingIncome=null, editingEvent=null, editingDate=null, sellingItem=null;
-let conversionDraft=null, backupDraft=null;
+let conversionDraft=null, backupDraft=null, availableDraft=null;
 let calCurrent=new Date(); calCurrent.setDate(1);
 let calSelectedISO=todayISO();
 let historyDayISO=null;
@@ -129,6 +129,17 @@ async function init(){
   $("btnSaveIngreso").onclick=onSaveIngreso;
   $("btnCancelIngreso").onclick=()=>resetIncome(true);
   $("filterIngresoMonth").onchange=()=>{renderIngresosList();renderBalance();};
+  $("btnAvailableARS").onclick=()=>openAvailableMoney("ARS");
+  $("btnAvailableUSD").onclick=()=>openAvailableMoney("USD");
+  $("availableMoneyForm").onsubmit=saveAvailableMoney;
+  $("availableMoneyInput").oninput=clearAvailableError;
+  $("btnCancelAvailableMoney").onclick=()=>$("availableMoneyDialog").close();
+  $("availableMoneyDialog").oncancel=event=>{if($("btnSaveAvailableMoney").disabled) event.preventDefault();};
+  $("availableMoneyDialog").onclose=()=>{
+    if($("availableMoneyDialog").open||!availableDraft) return;
+    $(`btnAvailable${availableDraft.currency}`).focus();
+    availableDraft=null;
+  };
   $("btnSaveFechaImp").onclick=onSaveFechaImp;
   $("btnCancelFechaImp").onclick=()=>resetImportantDate(true);
   $("btnSaveRent").onclick=onSaveRent;
@@ -208,6 +219,7 @@ function renderApp(){
   renderMonth();
   renderEventsList();
   renderIngresosList();
+  renderAvailableMoney();
   renderBalance();
   renderFechasImpList();
   renderRentabilidad();
@@ -218,7 +230,9 @@ function renderApp(){
 
 async function syncStorage(){
   try{
-    acceptSnapshot(await GastosStorage.read());
+    const next=await GastosStorage.read();
+    if(next.revision>snapshot.revision) acceptSnapshot(next);
+    else if(currentView==="ingresos") renderAvailableMoney();
   }catch(error){
     showStorageNotice(`No se pudieron leer los cambios. ${error.message}`);
   }
@@ -298,7 +312,7 @@ function showView(which){
   if (which === "list") {$("tabList").classList.add("active");highlightRecentExpense();}
   if (which === "month") $("tabMonth").classList.add("active");
   if (which === "events") $("tabEvents").classList.add("active");
-  if (which === "ingresos") {$("tabIngresos").classList.add("active");renderBalance();}
+  if (which === "ingresos") {$("tabIngresos").classList.add("active");renderAvailableMoney();renderBalance();}
   if (which === "rentabilidad") {$("tabRentabilidad").classList.add("active");renderRentabilidad();}
   $("sidebar").classList.remove("open");
   $("sidebarBackdrop").classList.remove("show");
@@ -1296,6 +1310,76 @@ function deleteIngreso(id){
   const record=ingresos.find(i=>i.id===id);
   if(record&&confirm("¿Borrar este ingreso?")) commit(data=>changeRecord(data,"ingresos",record,null));
 }
+function renderAvailableMoney(){
+  const anchors=snapshot.data.availableMoney;
+  const amounts=GastosFinance.availableMoney(gastos,ingresos,anchors,todayISO());
+  for(const currency of ["ARS","USD"]){
+    const anchor=anchors[currency], amount=amounts[currency];
+    const output=$(`available${currency}`);
+    const text=formatAmount(currency,amount);
+    if(output.textContent!==text) output.textContent=text;
+    output.className=financialClass(amount);
+    $(`available${currency}Date`).textContent=anchor?`Ajustado el ${rateDateLabel(anchor.date)}`:"Sin cargar";
+    const action=$(`btnAvailable${currency}`);
+    action.textContent=anchor?"Ajustar saldo":"Cargar saldo";
+    action.setAttribute("aria-label",`${action.textContent} en ${currency==="ARS"?"pesos":"dólares"}`);
+  }
+}
+function clearAvailableError(){
+  $("availableMoneyStatus").textContent="";
+  $("availableMoneyInput").removeAttribute("aria-invalid");
+}
+function openAvailableMoney(currency){
+  const dialog=$("availableMoneyDialog");
+  if(dialog.open) return;
+  const anchors=snapshot.data.availableMoney;
+  const amount=GastosFinance.availableMoney(gastos,ingresos,anchors,todayISO())[currency];
+  const input=$("availableMoneyInput");
+  availableDraft={currency,previous:anchors[currency]};
+  $("availableMoneyInputLabel").textContent=`Saldo actual en ${currency}`;
+  input.value=Number.isFinite(amount)?String(amount).replace(".",","):"";
+  clearAvailableError();
+  dialog.showModal();
+  input.select();
+}
+function parseAvailableAmount(value){
+  const raw=value.trim();
+  let normalized;
+  if(/^-?\d+(?:[.,]\d{1,2})?$/.test(raw)) normalized=raw.replace(",",".");
+  else if(/^-?\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?$/.test(raw)) normalized=raw.replaceAll(".","").replace(",",".");
+  else return null;
+  const amount=Number(normalized), cents=Math.round(amount*100);
+  return Number.isSafeInteger(cents)&&cents/100===amount?cents/100:null;
+}
+async function saveAvailableMoney(event){
+  event.preventDefault();
+  const draft=availableDraft;
+  if(!draft||$("btnSaveAvailableMoney").disabled) return;
+  const input=$("availableMoneyInput"), amount=parseAvailableAmount(input.value);
+  if(amount===null){
+    $("availableMoneyStatus").textContent="Ingresá un importe con hasta dos decimales.";
+    input.setAttribute("aria-invalid","true");
+    input.focus();
+    return;
+  }
+  const {currency,previous}=draft, cancel=$("btnCancelAvailableMoney");
+  const date=todayISO();
+  cancel.disabled=true;
+  try{
+    const saved=await commit(data=>{
+      if(JSON.stringify(data.availableMoney[currency])!==JSON.stringify(previous)){
+        throw new Error("Este saldo cambió en otra pestaña. Cerrá el ajuste y volvé a abrirlo.");
+      }
+      const recorded=GastosFinance.balanceOnDate(data.gastos,data.ingresos,currency,date);
+      if(!Number.isFinite(recorded)) throw new Error("No se pudo calcular el saldo de los movimientos de hoy.");
+      data.availableMoney[currency]={date,amount,recorded};
+    },"btnSaveAvailableMoney","availableMoneyStatus");
+    if(saved){
+      $("availableMoneyDialog").close();
+      showToast("Dinero disponible actualizado");
+    }
+  }finally{ cancel.disabled=false; }
+}
 function renderBalance(){
   const m=$("filterIngresoMonth").value||monthISO(new Date());
   renderMonthlySummary("incomeSummary",m);
@@ -1612,7 +1696,11 @@ function showBackupPreview(backup,current,mode){
   });
   const other=document.createElement("li");
   other.textContent="También se reemplazarán las preferencias y la cotización guardada.";
-  $("backupCounts").replaceChildren(...lines,other);
+  const money=document.createElement("li");
+  money.textContent=backup.availableMoney?.ARS||backup.availableMoney?.USD
+    ?"Dinero disponible: se cargarán los saldos de la copia."
+    :"Dinero disponible: quedará por configurar.";
+  $("backupCounts").replaceChildren(...lines,money,other);
   $("backupStatus").textContent=mode==="previous"?"Esta restauración también reemplazará los cambios guardados después de la anterior.":"";
   $("btnConfirmBackup").textContent=mode==="undo"?"Deshacer restauración":"Restaurar copia";
   $("btnDownloadPrevious").hidden=mode==="import";

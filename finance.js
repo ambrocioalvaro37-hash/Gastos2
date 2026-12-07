@@ -137,5 +137,51 @@ const GastosFinance = (() => {
     return { original, equivalent };
   }
 
-  return Object.freeze({ convert, normalizeExpense, normalizeIncome, normalizeRent, profit, monthly });
+  function minorUnits(amount) {
+    const rounded = roundMoney(amount);
+    const whole = Math.trunc(rounded);
+    return BigInt(whole) * 100n + BigInt(Math.round((rounded - whole) * 100));
+  }
+
+  function fromMinorUnits(cents) {
+    const total = Number(cents / 100n) + Number(cents % 100n) / 100;
+    return Number.isFinite(total) ? total : null;
+  }
+
+  function netByDate(gastos, ingresos, currency, from, through) {
+    const groups = [
+      { records: gastos, direction: -1n },
+      { records: ingresos, direction: 1n, defaultCurrency: "ARS" }
+    ];
+    let cents = 0n;
+    for (const { records, direction, defaultCurrency } of groups) {
+      for (const record of records) {
+        const { amount, date } = record;
+        if ((record.currency || defaultCurrency) !== currency || !Number.isFinite(amount)) continue;
+        if (typeof date === "string" && date >= from && date <= through) {
+          cents += direction * minorUnits(amount);
+        }
+      }
+    }
+    return cents;
+  }
+
+  function balanceOnDate(gastos, ingresos, currency, date) {
+    return fromMinorUnits(netByDate(gastos, ingresos, currency, date, date));
+  }
+
+  function availableMoney(gastos, ingresos, anchors, today) {
+    return Object.fromEntries(currencies.map(currency => {
+      const anchor = anchors?.[currency];
+      if (!anchor || anchor.date > today) return [currency, null];
+      const net = netByDate(gastos, ingresos, currency, anchor.date, today);
+      // The real balance already includes the entries recorded when it was set.
+      const cents = minorUnits(anchor.amount) + net - minorUnits(anchor.recorded);
+      return [currency, fromMinorUnits(cents)];
+    }));
+  }
+
+  return Object.freeze({
+    convert, normalizeExpense, normalizeIncome, normalizeRent, profit, monthly, balanceOnDate, availableMoney
+  });
 })();
