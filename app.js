@@ -1,11 +1,17 @@
 // Config
 const BLUE_URL="https://dolarapi.com/v1/dolares/blue";
+const BLUE_HISTORY_URL="https://raw.githubusercontent.com/enzonotario/argentinadatos.com/main/datos/v1/cotizaciones/dolares/blue/index.json";
+const BLUE_HISTORY_CACHE="gastos2-blue-history";
+const BLUE_HISTORY_TTL=3*60*60*1000;
+const BLUE_HISTORY_SOURCE='<a class="quoteSource" href="https://argentinadatos.com/" target="_blank" rel="noopener noreferrer">ArgentinaDatos</a>';
 const $=id=>document.getElementById(id);
 const choiceSync=new WeakMap();
 
 // Estado
 let gastos=[], settings={}, rates={}, methods=[];
 let ratesOnline=false;
+let historicalBlueRows=[], historicalBlueRequest=null, historicalBlueRetryAt=0;
+const historicalBlueQuotes=new Map();
 let eventos=[], ingresos=[], fechasImp=[], rentabilidad=[];
 let snapshot=null, editingExpense=null, editingIncome=null, editingEvent=null, editingDate=null, sellingItem=null;
 let conversionDraft=null, backupDraft=null, availableDraft=null;
@@ -355,6 +361,56 @@ function renderRates(){
   $("blueVenta").textContent=venta?fmtARS(venta):"—";
   $("blueUpdated").textContent=rateDateLabel(rates?.fechaActualizacion)||rateDateLabel(rates?.fetchedAt)||"—";
   $("blueStatus").textContent=ratesOnline?"En línea":compra||venta?"Última cotización guardada":"Sin cotización disponible";
+}
+
+async function historicalBlueData(){
+  const cache=await globalThis.caches?.open(BLUE_HISTORY_CACHE).catch(()=>null);
+  const response=await cache?.match(BLUE_HISTORY_URL).catch(()=>null);
+  const timestamp=Number(response?.headers.get("X-Gastos2-Fetched-At"));
+  const cached=response?await response.json().catch(()=>null):null;
+  const now=Date.now();
+  if(Array.isArray(cached)&&now<timestamp+BLUE_HISTORY_TTL){
+    return {rows:cached,retryAt:timestamp+BLUE_HISTORY_TTL};
+  }
+  try{
+    const response=await fetch(BLUE_HISTORY_URL,{signal:AbortSignal.timeout(7000)});
+    if(!response.ok) throw new Error("Cotizaciones no disponibles");
+    const text=await response.text(), rows=JSON.parse(text);
+    if(!Array.isArray(rows)||!rows.some(row=>GastosFinance.historicalBlueQuote(row,row?.fecha,"venta"))){
+      throw new Error("Cotizaciones inválidas");
+    }
+    const fetchedAt=Date.now();
+    await cache?.put(BLUE_HISTORY_URL,new Response(text,{
+      headers:{"Content-Type":"application/json","X-Gastos2-Fetched-At":String(fetchedAt)}
+    })).catch(()=>{});
+    return {rows,retryAt:fetchedAt+BLUE_HISTORY_TTL};
+  }catch{
+    return {rows:Array.isArray(cached)?cached:historicalBlueRows,retryAt:Date.now()+30000};
+  }
+}
+
+function requestHistoricalBlue(){
+  if(historicalBlueRequest||Date.now()<historicalBlueRetryAt) return historicalBlueRequest;
+  historicalBlueRequest=historicalBlueData().then(({rows,retryAt})=>{
+    historicalBlueRows=rows;
+    historicalBlueQuotes.clear();
+    historicalBlueRetryAt=retryAt;
+  }).finally(()=>{
+    historicalBlueRequest=null;
+    updatePreview();
+  });
+  return historicalBlueRequest;
+}
+
+function datedExpenseQuote(date,type){
+  const today=todayISO();
+  if(date===today) return availableQuote(type);
+  if(date>today) return null;
+  const key=`${date} ${type}`;
+  if(!historicalBlueQuotes.has(key)){
+    historicalBlueQuotes.set(key,GastosFinance.historicalBlueQuote(historicalBlueRows,date,type));
+  }
+  return historicalBlueQuotes.get(key);
 }
 
 // Settings
@@ -788,9 +844,11 @@ function clearExpenseSaved(){
   button.classList.remove("is-saved");
   button.textContent=editingExpense?"Actualizar gasto":"Guardar gasto";
 }
-function onExpenseInput(){
+function onExpenseInput(event){
   expenseFormRevision++;
   if($("btnSave").classList.contains("is-saved")) clearExpenseSaved();
+  const date=$("date").value;
+  if(event.target===$("date")&&date&&date<todayISO()&&editingExpense?.date!==date) requestHistoricalBlue();
   updatePreview();
 }
 function isManualQuote(quote){
@@ -799,13 +857,13 @@ function isManualQuote(quote){
 function frozenRateValue(frozen,type){
   return rateValue(frozen?.usado_tipo===type?frozen.usado_valor:frozen?.[`blue_${type}`]);
 }
-function expenseQuote(type, previous){
-  const frozen=previous?.frozen;
+function expenseQuote(type, previous, date){
+  if(previous?.date!==date) return datedExpenseQuote(date,type);
+  const frozen=previous.frozen;
   if(isManualQuote(frozen)) return frozen;
   const historicalValue=frozenRateValue(frozen,type);
   if(historicalValue) return { ...frozen, usado_tipo:type, usado_valor:historicalValue };
-  if(previous) return null;
-  return availableQuote(type);
+  return null;
 }
 function availableQuote(type){
   const value=rateValue(rates?.[type]);
@@ -828,13 +886,18 @@ async function onSave(){
   if(!Number.isFinite(amount)||amount<=0){showToast("Poné un monto válido.","error");return;}
   const formRevision=expenseFormRevision;
   const previous=editingExpense;
-  const keepLegacy=previous&&previous.amount===amount&&previous.currency===currency&&
+  const keepLegacy=previous?.date===date&&previous.amount===amount&&previous.currency===currency&&
     !previous.frozen&&(previous.rateType||"venta")===rateType;
-  const frozen=expenseQuote(rateType,previous);
+  const frozen=expenseQuote(rateType,previous,date);
+  if(!frozen&&date<todayISO()&&previous?.date!==date&&historicalBlueRequest){
+    showToast("Esperá a que termine la consulta de la cotización histórica.","info");
+    return;
+  }
   const amounts=keepLegacy?{ars:previous.ars,usd:previous.usd}:GastosFinance.convert(amount,currency,frozen);
   const now=new Date().toISOString();
   const gasto={...previous,id:previous?.id??crypto.randomUUID(),date,currency,amount,category,method,note,...amounts,frozen,rateType,
     createdAt:previous?.createdAt||now,updatedAt:now};
+  if(!keepLegacy) delete gasto.conversionNeedsReview;
   if(await commit(data=>{
     if(method&&method!==previous?.method&&!data.methods.includes(method)) throw new Error("El método de pago ya no está disponible.");
     changeRecord(data,"gastos",previous,gasto);
@@ -877,30 +940,57 @@ function deleteGasto(id){
 
 // Preview
 function updatePreview(){
-  const currency=$("currency").value, amount=Number($("amount").value||0), rateType=$("rateType").value;
+  const currency=$("currency").value, amount=Number($("amount").value||0);
+  const date=$("date").value||todayISO(), typeSelector=$("rateType");
   const previous=editingExpense;
-  const quote=expenseQuote(rateType,previous);
-  $("previewRateDate").textContent="";
+  const usesSavedDate=previous?.date===date;
+  typeSelector.disabled=usesSavedDate&&isManualQuote(previous.frozen);
+  const rateType=typeSelector.value, quote=expenseQuote(rateType,previous,date);
+  const preview=$("preview"), rateDate=$("previewRateDate");
+  rateDate.textContent="";
   if(!quote){
-    if(previous&&!isPending(previous)&&previous.amount===amount&&previous.currency===currency&&
+    if(usesSavedDate&&!isPending(previous)&&previous.amount===amount&&previous.currency===currency&&
       (previous.rateType||"venta")===rateType){
       const equivalent=currency==="ARS"?formatAmount("USD",previous.usd):formatAmount("ARS",previous.ars);
-      $("preview").textContent=`Equivalente histórico: ${equivalent}`;
+      preview.textContent=`Equivalente histórico: ${equivalent}`;
       return;
     }
-    $("preview").textContent="Podés guardar el gasto en su moneda original. La conversión quedará pendiente.";
+    if(!usesSavedDate&&date<todayISO()&&historicalBlueRequest){
+      preview.textContent="Buscando la cotización Blue para esta fecha…";
+      return;
+    }
+    preview.textContent="Podés guardar el gasto en su moneda original. La conversión quedará pendiente.";
+    if(!usesSavedDate&&date!==todayISO()){
+      rateDate.textContent=date>todayISO()
+        ?"La cotización de esa fecha todavía no está disponible."
+        :"No se encontró una cotización histórica para esa fecha.";
+    }
     return;
   }
-  if(!Number.isFinite(amount)||amount<=0){$("preview").textContent="";return;}
   const used=quote.usado_valor;
-  const amounts=GastosFinance.convert(amount,currency,quote);
-  const equivalent=currency==="ARS"?formatAmount("USD",amounts.usd):formatAmount("ARS",amounts.ars);
   const labelType=isManualQuote(quote)?"tasa manual":rateType.toUpperCase();
-  $("preview").textContent=`Equivale a ${equivalent} usando ${labelType} ${fmtARS(used)}`;
+  const hasAmount=Number.isFinite(amount)&&amount>0;
+  if(hasAmount){
+    const amounts=GastosFinance.convert(amount,currency,quote);
+    const equivalent=currency==="ARS"?formatAmount("USD",amounts.usd):formatAmount("ARS",amounts.ars);
+    preview.textContent=`Equivale a ${equivalent} usando ${labelType} ${fmtARS(used)}`;
+  }else{
+    preview.textContent=quote.fuente==="argentinadatos"?`Blue histórico ${labelType}: ${fmtARS(used)}`:"";
+  }
   const label=rateDateLabel(quote.fechaActualizacion)||"fecha desconocida";
-  const source=isManualQuote(quote)?"Fecha de la tasa manual":frozenRateValue(previous?.frozen,rateType)
+  if(quote.fuente==="argentinadatos"){
+    rateDate.innerHTML=historicalBlueSource(quote,date);
+    return;
+  }
+  if(!hasAmount) return;
+  const source=isManualQuote(quote)?"Fecha de la tasa manual":usesSavedDate&&frozenRateValue(previous.frozen,rateType)
     ?"Cotización del gasto":ratesOnline?"Fecha de cotización":"Cotización guardada";
-  $("previewRateDate").textContent=`${source}: ${label}`;
+  rateDate.textContent=`${source}: ${label}`;
+}
+
+function historicalBlueSource(quote,date){
+  const label=quote.fechaActualizacion===date?"Cotización del día":"Última cotización anterior";
+  return `${label}: ${escapeHtml(rateDateLabel(quote.fechaActualizacion))} · ${BLUE_HISTORY_SOURCE}`;
 }
 
 function isPending(record){
@@ -921,7 +1011,24 @@ function quoteLabel(quote){
   if(!quote) return "Tasa histórica sin detalle";
   const label=isManualQuote(quote)?"Tasa manual":`Blue ${escapeHtml(quote.usado_tipo||"")}`;
   const date=rateDateLabel(quote.fechaActualizacion)||"fecha desconocida";
-  return `${label}: ${fmtARS(quote.usado_valor)} · ${escapeHtml(date)}`;
+  const source=quote.fuente==="argentinadatos"?` · ${BLUE_HISTORY_SOURCE}`:"";
+  return `${label}: ${fmtARS(quote.usado_valor)} · ${escapeHtml(date)}${source}`;
+}
+
+function renderConversionOffer(draft){
+  const {target,date,type}=draft;
+  const candidate=target==="gastos"?datedExpenseQuote(date,type):availableQuote(type);
+  draft.quote=rateDateLabel(candidate?.fechaActualizacion)?candidate:null;
+  const description=$("conversionOffer");
+  if(draft.quote){
+    const older=draft.quote.fuente==="argentinadatos"&&draft.quote.fechaActualizacion!==date;
+    description.innerHTML=`${older?"Última cotización anterior disponible: ":""}${quoteLabel(draft.quote)}`;
+  }else{
+    description.textContent=target==="gastos"&&date<todayISO()&&historicalBlueRequest
+      ?"Buscando la cotización Blue para esta fecha…"
+      :"Sin cotización disponible para este movimiento.";
+  }
+  $("btnUseAvailableQuote").hidden=!draft.quote;
 }
 
 function openConversion(target,id){
@@ -933,12 +1040,14 @@ function openConversion(target,id){
   const currency=rental?(target==="costo"?record.costoCurrency:record.precioVentaCurrency):record.currency;
   const date=rental?(target==="costo"?record.fechaCompra:record.fechaVenta):record.date;
   const type=target==="gastos"?(record.rateType||"venta"):"venta";
-  const candidate=availableQuote(type);
-  const quote=rateDateLabel(candidate?.fechaActualizacion)?candidate:null;
-  conversionDraft={target,record,amount,currency,type,quote};
+  const draft={target,record,amount,currency,date,type,quote:null};
+  conversionDraft=draft;
   $("conversionEntry").textContent=`${formatAmount(currency,amount)} · Movimiento del ${rateDateLabel(date)}`;
-  $("conversionOffer").innerHTML=quote?quoteLabel(quote):"Sin cotización disponible con fecha.";
-  $("btnUseAvailableQuote").hidden=!quote;
+  const lookup=target==="gastos"&&date<todayISO()?requestHistoricalBlue():null;
+  renderConversionOffer(draft);
+  lookup?.then(()=>{
+    if(conversionDraft===draft&&$("conversionDialog").open) renderConversionOffer(draft);
+  });
   $("manualQuote").reset();
   syncChoice($("manualRateDate"));
   $("conversionStatus").textContent="";

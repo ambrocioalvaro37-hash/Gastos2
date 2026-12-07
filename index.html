@@ -236,6 +236,7 @@ button:disabled{opacity:.5; cursor:not-allowed;}
 .expensePreview{ margin-top:12px; padding:10px 12px; border:1px solid var(--stroke); border-radius:12px; font-size:13px; }
 .expensePreview:has(#preview:empty){ display:none; }
 #previewRateDate:not(:empty){ margin-top:4px; }
+.quoteSource{ color:var(--accent2); }
 .expenseActions{ display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
 .expenseActions > button{ width:auto; }
 .expenseActions > .primary{ flex:1; }
@@ -260,7 +261,7 @@ button:disabled{opacity:.5; cursor:not-allowed;}
 .financial-positive, .financial-income{ color:var(--good); }
 .financial-negative{ color:var(--danger); }
 .accumulatedBalance{
-  margin-bottom:10px;
+  margin:14px 0 10px;
   padding:14px;
   border:1px solid rgba(45,212,191,.27);
   border-radius:var(--radius);
@@ -273,7 +274,7 @@ button:disabled{opacity:.5; cursor:not-allowed;}
 #accumulatedSummary dl div:last-child{ margin-top:8px; padding-top:8px; border-top:1px solid var(--stroke); }
 #accumulatedSummary dl div:last-child dd{ font-size:16px; }
 .incomeFormTitle{ margin:0 0 7px; font-size:16px; }
-.availableMoney{ margin-bottom:18px; padding:0 12px; border:1px solid var(--stroke); border-radius:12px; }
+.availableMoney{ padding:0 12px; border:1px solid var(--stroke); border-radius:12px; }
 .availableMoney > summary{ min-height:44px; }
 .availableMoneyContent{ padding-bottom:12px; }
 .availableMoney p{ margin:0 0 12px; }
@@ -856,6 +857,17 @@ body[data-storage="loading"] main{ visibility:hidden; }
 
   <section class="card" id="viewIngresos" style="margin-top:12px;display:none;">
     <h2>💰 Ingresos</h2>
+    <h3 class="incomeFormTitle">Registrar ingreso</h3>
+    <div class="row">
+      <div style="flex:1;min-width:180px;"><label id="ingresoDateLabel" for="ingresoDate">Fecha</label><input type="date" id="ingresoDate" data-date-picker/></div>
+      <div style="flex:1;min-width:140px;"><label id="ingresoCurrencyLabel" for="ingresoCurrency">Moneda</label><select id="ingresoCurrency" data-choice="segments"><option value="ARS">ARS</option><option value="USD">USD</option></select></div>
+      <div style="flex:1;min-width:180px;"><label for="ingresoAmount">Monto</label><input type="number" step="0.01" inputmode="decimal" id="ingresoAmount" placeholder="500000"/></div>
+      <div style="flex:1;"><label>Descripción</label><input id="ingresoDesc" placeholder="Sueldo, venta..."/></div>
+    </div>
+    <div class="editActions"><button class="ingreso" id="btnSaveIngreso">Guardar ingreso</button><button class="ghost" id="btnCancelIngreso" hidden>Cancelar</button></div>
+    <hr>
+    <h3>Balance del mes</h3>
+    <div id="incomeSummary" class="monthlySummary"></div>
     <section class="accumulatedBalance" aria-labelledby="accumulatedTitle">
       <h3 id="accumulatedTitle">Saldo acumulado</h3>
       <p class="muted">Todos tus ingresos y gastos registrados hasta hoy.</p>
@@ -881,17 +893,6 @@ body[data-storage="loading"] main{ visibility:hidden; }
         </div>
       </div>
     </details>
-    <h3 class="incomeFormTitle">Registrar ingreso</h3>
-    <div class="row">
-      <div style="flex:1;min-width:180px;"><label id="ingresoDateLabel" for="ingresoDate">Fecha</label><input type="date" id="ingresoDate" data-date-picker/></div>
-      <div style="flex:1;min-width:140px;"><label id="ingresoCurrencyLabel" for="ingresoCurrency">Moneda</label><select id="ingresoCurrency" data-choice="segments"><option value="ARS">ARS</option><option value="USD">USD</option></select></div>
-      <div style="flex:1;min-width:180px;"><label for="ingresoAmount">Monto</label><input type="number" step="0.01" inputmode="decimal" id="ingresoAmount" placeholder="500000"/></div>
-      <div style="flex:1;"><label>Descripción</label><input id="ingresoDesc" placeholder="Sueldo, venta..."/></div>
-    </div>
-    <div class="editActions"><button class="ingreso" id="btnSaveIngreso">Guardar ingreso</button><button class="ghost" id="btnCancelIngreso" hidden>Cancelar</button></div>
-    <hr>
-    <h3>Balance del mes</h3>
-    <div id="incomeSummary" class="monthlySummary"></div>
     <hr>
     <div class="monthFilter"><label id="filterIngresoMonthLabel" for="filterIngresoMonth">Filtrar mes</label><input type="month" id="filterIngresoMonth" data-date-picker/></div>
     <ul class="list" id="ingresosList"></ul>
@@ -1038,4 +1039,4 @@ body[data-storage="loading"] main{ visibility:hidden; }
   </div>
 </dialog>
 
-<script src="finance.js?v=12"></script><script src="storage.js?v=12"></script><script src="app.js?v=12"></script></body></html>
+<script src="finance.js?v=13"></script><script src="storage.js?v=13"></script><script src="app.js?v=13"></script></body></html>

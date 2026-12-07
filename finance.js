@@ -154,6 +154,28 @@ const GastosFinance = (() => {
     return Number.isFinite(date.getTime()) && date.toISOString().startsWith(value);
   }
 
+  function historicalBlueQuote(rows, date, type) {
+    if (!isCivilDate(date) || (type !== "compra" && type !== "venta")) return null;
+    const observations = Array.isArray(rows) ? rows : [rows];
+    let lastDate = "";
+    let selected = null;
+    for (const row of observations) {
+      if (row?.casa !== "blue" || !isCivilDate(row.fecha) || !isPositive(row.compra) || !isPositive(row.venta)) continue;
+      if (row.fecha > lastDate) lastDate = row.fecha;
+      if (row.fecha <= date && (!selected || row.fecha >= selected.fecha)) selected = row;
+    }
+    // A series that ends before the requested day cannot establish that day's rate.
+    if (!selected || date > lastDate) return null;
+    return {
+      fuente: "argentinadatos",
+      fechaActualizacion: selected.fecha,
+      usado_tipo: type,
+      usado_valor: selected[type],
+      blue_compra: selected.compra,
+      blue_venta: selected.venta
+    };
+  }
+
   function nativeTotalsByDate(gastos, ingresos, through, from = "") {
     const totals = Object.fromEntries(currencies.map(currency => [currency, { income: 0n, expenses: 0n }]));
     if (!isCivilDate(through)) return totals;
@@ -206,6 +228,7 @@ const GastosFinance = (() => {
   }
 
   return Object.freeze({
-    convert, normalizeExpense, normalizeIncome, normalizeRent, profit, monthly, balanceOnDate, availableMoney, accumulated
+    convert, normalizeExpense, normalizeIncome, normalizeRent, profit, monthly,
+    balanceOnDate, availableMoney, accumulated, historicalBlueQuote
   });
 })();
