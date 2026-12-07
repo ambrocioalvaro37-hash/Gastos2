@@ -259,14 +259,23 @@ button:disabled{opacity:.5; cursor:not-allowed;}
 .pendingConversion button{ width:auto; margin-top:6px; }
 .financial-positive, .financial-income{ color:var(--good); }
 .financial-negative{ color:var(--danger); }
-.availableMoney{
-  margin-bottom:18px;
+.accumulatedBalance{
+  margin-bottom:10px;
   padding:14px;
   border:1px solid rgba(45,212,191,.27);
   border-radius:var(--radius);
   background:rgba(45,212,191,.04);
 }
-.availableMoney h3, .incomeFormTitle{ margin:0 0 7px; font-size:16px; }
+.accumulatedBalance > h3{ margin:0 0 6px; font-size:18px; }
+.accumulatedBalance > p{ margin:0 0 12px; }
+#accumulatedSummary section{ min-width:0; }
+#accumulatedSummary dd{ font-variant-numeric:tabular-nums; }
+#accumulatedSummary dl div:last-child{ margin-top:8px; padding-top:8px; border-top:1px solid var(--stroke); }
+#accumulatedSummary dl div:last-child dd{ font-size:16px; }
+.incomeFormTitle{ margin:0 0 7px; font-size:16px; }
+.availableMoney{ margin-bottom:18px; padding:0 12px; border:1px solid var(--stroke); border-radius:12px; }
+.availableMoney > summary{ min-height:44px; }
+.availableMoneyContent{ padding-bottom:12px; }
 .availableMoney p{ margin:0 0 12px; }
 .availableMoneyGrid{ display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
 .availableMoneyCard{ min-width:0; display:grid; gap:8px; padding:10px; border:1px solid var(--stroke); border-radius:12px; background:var(--bg0); }
@@ -285,7 +294,7 @@ button:disabled{opacity:.5; cursor:not-allowed;}
 .monthlyRows dd{ margin:0; font-size:13px; font-weight:700; overflow-wrap:anywhere; }
 .monthlySummary details{ margin-top:12px; }
 .monthlySummary details .monthlyRows{ margin-top:8px; }
-:is(#panelSettings, .monthlySummary details) > summary{
+:is(#panelSettings, .monthlySummary details, .availableMoney) > summary{
   display:flex;
   align-items:center;
   justify-content:space-between;
@@ -294,8 +303,8 @@ button:disabled{opacity:.5; cursor:not-allowed;}
   font-weight:700;
   list-style:none;
 }
-:is(#panelSettings, .monthlySummary details) > summary::-webkit-details-marker{ display:none; }
-:is(#panelSettings, .monthlySummary details) > summary::after{
+:is(#panelSettings, .monthlySummary details, .availableMoney) > summary::-webkit-details-marker{ display:none; }
+:is(#panelSettings, .monthlySummary details, .availableMoney) > summary::after{
   content:"";
   width:8px;
   height:8px;
@@ -306,18 +315,18 @@ button:disabled{opacity:.5; cursor:not-allowed;}
   transform:rotate(45deg);
   transition:transform 170ms var(--ease-out);
 }
-:is(#panelSettings, .monthlySummary details)[open] > summary::after{ transform:rotate(225deg); }
+:is(#panelSettings, .monthlySummary details, .availableMoney)[open] > summary::after{ transform:rotate(225deg); }
 
 /* El contenido nativo de details conserva su interacción cuando no admite animación. */
 @supports selector(details::details-content) and (interpolate-size:allow-keywords){
-  :is(#panelSettings, .monthlySummary details){ interpolate-size:allow-keywords; }
-  :is(#panelSettings, .monthlySummary details)::details-content{
+  :is(#panelSettings, .monthlySummary details, .availableMoney){ interpolate-size:allow-keywords; }
+  :is(#panelSettings, .monthlySummary details, .availableMoney)::details-content{
     overflow:clip;
     block-size:0;
     opacity:0;
     transition:block-size 180ms var(--ease-out), opacity 150ms ease, content-visibility 180ms allow-discrete;
   }
-  :is(#panelSettings, .monthlySummary details)[open]::details-content{ block-size:auto; opacity:1; }
+  :is(#panelSettings, .monthlySummary details, .availableMoney)[open]::details-content{ block-size:auto; opacity:1; }
 }
 
 #btnSave.is-saved{ background:var(--good); border-color:var(--good); color:var(--bg0); }
@@ -514,6 +523,7 @@ body[data-storage="loading"] main{ visibility:hidden; }
 @media (max-width:600px){
   .expenseFields{ grid-template-columns:repeat(2,minmax(0,1fr)); }
   .expenseActions > .primary{ flex-basis:100%; }
+  #accumulatedSummary dl div{ display:grid; gap:2px; }
   #panelRates{
     grid-template-columns:minmax(0,1fr) auto;
     grid-template-areas:"title update" "prices prices" "meta meta";
@@ -619,7 +629,7 @@ body[data-storage="loading"] main{ visibility:hidden; }
     transition:none !important;
     scroll-behavior:auto !important;
   }
-  :is(#panelSettings, .monthlySummary details)::details-content{ transition:none; }
+  :is(#panelSettings, .monthlySummary details, .availableMoney)::details-content{ transition:none; }
 }
 </style></head><body data-storage="loading">
 <div class="appShell">
@@ -846,24 +856,31 @@ body[data-storage="loading"] main{ visibility:hidden; }
 
   <section class="card" id="viewIngresos" style="margin-top:12px;display:none;">
     <h2>💰 Ingresos</h2>
-    <section class="availableMoney" aria-labelledby="availableMoneyTitle">
-      <h3 id="availableMoneyTitle">Dinero disponible</h3>
-      <p class="muted">Cargá cuánto tenés hoy. Los próximos ingresos y gastos ajustarán este saldo.</p>
-      <div class="availableMoneyGrid">
-        <div class="availableMoneyCard">
-          <span id="availableARSLabel">Pesos</span>
-          <output id="availableARS" aria-labelledby="availableARSLabel">—</output>
-          <div class="muted" id="availableARSDate">Sin cargar</div>
-          <button class="ghost" type="button" id="btnAvailableARS">Cargar saldo</button>
-        </div>
-        <div class="availableMoneyCard">
-          <span id="availableUSDLabel">Dólares</span>
-          <output id="availableUSD" aria-labelledby="availableUSDLabel">—</output>
-          <div class="muted" id="availableUSDDate">Sin cargar</div>
-          <button class="ghost" type="button" id="btnAvailableUSD">Cargar saldo</button>
+    <section class="accumulatedBalance" aria-labelledby="accumulatedTitle">
+      <h3 id="accumulatedTitle">Saldo acumulado</h3>
+      <p class="muted">Todos tus ingresos y gastos registrados hasta hoy.</p>
+      <div id="accumulatedSummary" class="monthlyRows"></div>
+    </section>
+    <details class="availableMoney">
+      <summary id="availableMoneyTitle">Dinero disponible manual</summary>
+      <div class="availableMoneyContent">
+        <p class="muted">Cargá cuánto tenés hoy. Los próximos ingresos y gastos ajustarán este saldo.</p>
+        <div class="availableMoneyGrid">
+          <div class="availableMoneyCard">
+            <span id="availableARSLabel">Pesos</span>
+            <output id="availableARS" aria-labelledby="availableARSLabel">—</output>
+            <div class="muted" id="availableARSDate">Sin cargar</div>
+            <button class="ghost" type="button" id="btnAvailableARS">Cargar saldo</button>
+          </div>
+          <div class="availableMoneyCard">
+            <span id="availableUSDLabel">Dólares</span>
+            <output id="availableUSD" aria-labelledby="availableUSDLabel">—</output>
+            <div class="muted" id="availableUSDDate">Sin cargar</div>
+            <button class="ghost" type="button" id="btnAvailableUSD">Cargar saldo</button>
+          </div>
         </div>
       </div>
-    </section>
+    </details>
     <h3 class="incomeFormTitle">Registrar ingreso</h3>
     <div class="row">
       <div style="flex:1;min-width:180px;"><label id="ingresoDateLabel" for="ingresoDate">Fecha</label><input type="date" id="ingresoDate" data-date-picker/></div>
@@ -1021,4 +1038,4 @@ body[data-storage="loading"] main{ visibility:hidden; }
   </div>
 </dialog>
 
-<script src="finance.js?v=11"></script><script src="storage.js?v=11"></script><script src="app.js?v=11"></script></body></html>
+<script src="finance.js?v=12"></script><script src="storage.js?v=12"></script><script src="app.js?v=12"></script></body></html>

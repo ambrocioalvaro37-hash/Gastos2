@@ -219,7 +219,7 @@ function renderApp(){
   renderMonth();
   renderEventsList();
   renderIngresosList();
-  renderAvailableMoney();
+  renderIncomeBalances();
   renderBalance();
   renderFechasImpList();
   renderRentabilidad();
@@ -232,7 +232,7 @@ async function syncStorage(){
   try{
     const next=await GastosStorage.read();
     if(next.revision>snapshot.revision) acceptSnapshot(next);
-    else if(currentView==="ingresos") renderAvailableMoney();
+    else if(currentView==="ingresos") renderIncomeBalances();
   }catch(error){
     showStorageNotice(`No se pudieron leer los cambios. ${error.message}`);
   }
@@ -312,7 +312,7 @@ function showView(which){
   if (which === "list") {$("tabList").classList.add("active");highlightRecentExpense();}
   if (which === "month") $("tabMonth").classList.add("active");
   if (which === "events") $("tabEvents").classList.add("active");
-  if (which === "ingresos") {$("tabIngresos").classList.add("active");renderAvailableMoney();renderBalance();}
+  if (which === "ingresos") {$("tabIngresos").classList.add("active");renderIncomeBalances();renderBalance();}
   if (which === "rentabilidad") {$("tabRentabilidad").classList.add("active");renderRentabilidad();}
   $("sidebar").classList.remove("open");
   $("sidebarBackdrop").classList.remove("show");
@@ -1310,9 +1310,12 @@ function deleteIngreso(id){
   const record=ingresos.find(i=>i.id===id);
   if(record&&confirm("¿Borrar este ingreso?")) commit(data=>changeRecord(data,"ingresos",record,null));
 }
-function renderAvailableMoney(){
+function renderIncomeBalances(){
+  const today=todayISO(), summary=$("accumulatedSummary");
+  const cards=summaryCards(GastosFinance.accumulated(gastos,ingresos,today));
+  if(summary.innerHTML!==cards) summary.innerHTML=cards;
   const anchors=snapshot.data.availableMoney;
-  const amounts=GastosFinance.availableMoney(gastos,ingresos,anchors,todayISO());
+  const amounts=GastosFinance.availableMoney(gastos,ingresos,anchors,today);
   for(const currency of ["ARS","USD"]){
     const anchor=anchors[currency], amount=amounts[currency];
     const output=$(`available${currency}`);

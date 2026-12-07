@@ -148,22 +148,34 @@ const GastosFinance = (() => {
     return Number.isFinite(total) ? total : null;
   }
 
-  function netByDate(gastos, ingresos, currency, from, through) {
+  function isCivilDate(value) {
+    if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+    const date = new Date(value);
+    return Number.isFinite(date.getTime()) && date.toISOString().startsWith(value);
+  }
+
+  function nativeTotalsByDate(gastos, ingresos, through, from = "") {
+    const totals = Object.fromEntries(currencies.map(currency => [currency, { income: 0n, expenses: 0n }]));
+    if (!isCivilDate(through)) return totals;
     const groups = [
-      { records: gastos, direction: -1n },
-      { records: ingresos, direction: 1n, defaultCurrency: "ARS" }
+      { records: gastos, field: "expenses" },
+      { records: ingresos, field: "income", defaultCurrency: "ARS" }
     ];
-    let cents = 0n;
-    for (const { records, direction, defaultCurrency } of groups) {
+    for (const { records, field, defaultCurrency } of groups) {
       for (const record of records) {
         const { amount, date } = record;
-        if ((record.currency || defaultCurrency) !== currency || !Number.isFinite(amount)) continue;
-        if (typeof date === "string" && date >= from && date <= through) {
-          cents += direction * minorUnits(amount);
-        }
+        const currency = record.currency || defaultCurrency;
+        if (!currencies.includes(currency) || !Number.isFinite(amount)) continue;
+        if (!isCivilDate(date) || date < from || date > through) continue;
+        totals[currency][field] += minorUnits(amount);
       }
     }
-    return cents;
+    return totals;
+  }
+
+  function netByDate(gastos, ingresos, currency, from, through) {
+    const totals = nativeTotalsByDate(gastos, ingresos, through, from)[currency];
+    return (totals?.income ?? 0n) - (totals?.expenses ?? 0n);
   }
 
   function balanceOnDate(gastos, ingresos, currency, date) {
@@ -181,7 +193,19 @@ const GastosFinance = (() => {
     }));
   }
 
+  function accumulated(gastos, ingresos, today) {
+    const totals = nativeTotalsByDate(gastos, ingresos, today);
+    return Object.fromEntries(currencies.map(currency => {
+      const { income, expenses } = totals[currency];
+      return [currency, {
+        income: fromMinorUnits(income),
+        expenses: fromMinorUnits(expenses),
+        balance: fromMinorUnits(income - expenses)
+      }];
+    }));
+  }
+
   return Object.freeze({
-    convert, normalizeExpense, normalizeIncome, normalizeRent, profit, monthly, balanceOnDate, availableMoney
+    convert, normalizeExpense, normalizeIncome, normalizeRent, profit, monthly, balanceOnDate, availableMoney, accumulated
   });
 })();
