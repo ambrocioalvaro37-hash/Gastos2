@@ -643,6 +643,19 @@ body[data-storage="loading"] main{ visibility:hidden; }
 #viewRentabilidad .actions .rent{ flex:1 0 auto; }
 #viewRentabilidad .item details summary{ color:var(--accent2); font-size:13px; cursor:pointer; padding:6px 0; }
 .rentStock{ font-size:13px; color:var(--accent2); font-weight:600; }
+.rentCosts{
+  width:100%; border-spacing:0; border-radius:12px; border:1px solid var(--stroke);
+  background:var(--bg0); color:var(--text); font-size:12px; text-align:right;
+}
+.rentCosts :is(th,td){ padding:6px 8px; }
+.rentCosts th{ font-weight:500; color:var(--muted); }
+.rentCosts th:first-child{ text-align:left; }
+.rentCosts thead th{ color:var(--accent2); border-bottom:1px solid var(--stroke); }
+.rentCosts tfoot :is(th,td){ color:var(--text); border-top:1px solid var(--stroke); font-weight:700; }
+#rentUnitPreview, #rentQuantityPreview{ margin:12px 0; }
+@media (max-width:400px){
+  .rentCosts :is(th,td){ padding:6px 4px; }
+}
 .rentResult{ font-size:14px; font-weight:700; }
 @media (max-width:700px){
   .rentStats{ grid-template-columns:repeat(2,minmax(0,1fr)); }
@@ -966,10 +979,10 @@ body[data-storage="loading"] main{ visibility:hidden; }
         <div><label for="rentCantidad">Cantidad comprada</label><input type="number" id="rentCantidad" value="1" min="1" step="1" inputmode="numeric"/></div>
         <div><label id="rentFechaCompraLabel" for="rentFechaCompra">Fecha de compra</label><input type="date" id="rentFechaCompra" data-date-picker/></div>
         <div><label id="rentCostoCurrencyLabel" for="rentCostoCurrency">Moneda del costo</label><select id="rentCostoCurrency" data-choice="segments"><option value="ARS">ARS</option><option value="USD">USD</option></select></div>
-        <div><label for="rentCosto">Costo total del lote</label><input type="number" min="0.01" step="0.01" inputmode="decimal" id="rentCosto" placeholder="0,00"/></div>
-        <div class="rentWide"><label for="rentGastos">Logística total en ARS (opcional)</label><input type="number" min="0" step="0.01" inputmode="decimal" id="rentGastos" placeholder="0,00"/></div>
+        <div><label for="rentCosto">Costo del lote sin envío</label><input type="number" min="0.01" step="0.01" inputmode="decimal" id="rentCosto" placeholder="0,00"/></div>
+        <div class="rentWide"><label for="rentGastos">Envío y logística del lote en ARS (opcional)</label><input type="number" min="0" step="0.01" inputmode="decimal" id="rentGastos" placeholder="0,00"/></div>
       </div>
-      <p class="muted" id="rentUnitPreview" aria-live="polite">El costo y la logística se reparten entre todas las unidades.</p>
+      <div class="muted" id="rentUnitPreview" aria-live="polite">El costo y la logística se reparten entre todas las unidades.</div>
       <button class="rent" id="btnSaveRent">Guardar producto</button>
     </details>
 
@@ -1043,7 +1056,7 @@ body[data-storage="loading"] main{ visibility:hidden; }
   <form id="rentQuantityForm" novalidate>
     <label for="rentQuantityInput">Unidades compradas en total</label>
     <input type="number" min="1" step="1" inputmode="numeric" id="rentQuantityInput" required/>
-    <p id="rentQuantityPreview" class="muted" aria-live="polite"></p>
+    <div id="rentQuantityPreview" class="muted" aria-live="polite"></div>
     <p id="rentQuantityStatus" class="muted dialogStatus" role="alert"></p>
     <div class="dialogActions">
       <button type="button" class="ghost" id="btnCancelQuantity">Cancelar</button>
@@ -1119,4 +1132,4 @@ body[data-storage="loading"] main{ visibility:hidden; }
   </div>
 </dialog>
 
-<script src="finance.js?v=15"></script><script src="storage.js?v=15"></script><script src="app.js?v=15"></script></body></html>
+<script src="finance.js?v=16"></script><script src="storage.js?v=16"></script><script src="app.js?v=16"></script></body></html>

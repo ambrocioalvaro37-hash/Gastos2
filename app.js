@@ -1577,10 +1577,25 @@ function changeLot(data,previous,changes){
 function validQuantity(n){
   return Number.isSafeInteger(n)&&n>0;
 }
-function unitCost(lot,offset=0){
-  const part=GastosFinance.lotShare(lot,1,offset);
-  const total=part.costoArs===null?"":formatAmount("ARS",round2(part.costoArs+part.gastosLogisticos));
-  return `Por unidad ${total} · Costo ${formatAmount(lot.costoCurrency,part.costo)} + logística ${formatAmount("ARS",part.gastosLogisticos)}`;
+function purchaseCosts(lot,sold=0){
+  const columns=[lot];
+  if(lot.cantidad>1) columns.push(GastosFinance.lotShare(lot,1,sold));
+  const row=(label,amount)=>`<tr><th scope="row">${label}</th>${
+    columns.map(part=>`<td>${escapeHtml(amount(part))}</td>`).join("")
+  }</tr>`;
+  const total=part=>Number.isFinite(part.costoArs)
+    ?formatAmount("ARS",round2(part.costoArs+(part.gastosLogisticos??0)))
+    :"Falta cotización";
+  return `<table class="rentCosts" aria-label="Costos de compra">
+    <thead><tr><th scope="col">Costos</th>
+      ${lot.cantidad>1?`<th scope="col">Lote de ${fmtNum(lot.cantidad)}</th><th scope="col">Por unidad</th>`:'<th scope="col">1 unidad</th>'}
+    </tr></thead>
+    <tbody>
+      ${row("Mercadería",part=>formatAmount(lot.costoCurrency,part.costo))}
+      ${row("Logística",part=>formatAmount("ARS",part.gastosLogisticos??0))}
+    </tbody>
+    <tfoot>${row("Total",total)}</tfoot>
+  </table>`;
 }
 function purchaseFields(){
   return {
@@ -1592,8 +1607,8 @@ function purchaseFields(){
 }
 function previewPurchase(){
   const fields=purchaseFields();
-  $("rentUnitPreview").textContent=validQuantity(fields.cantidad)&&fields.costo>0&&fields.gastosLogisticos>=0
-    ?unitCost(GastosFinance.normalizeLot({...fields,costoFrozen:availableQuote("venta"),ventas:[]}))
+  $("rentUnitPreview").innerHTML=validQuantity(fields.cantidad)&&fields.costo>0&&fields.gastosLogisticos>=0
+    ?purchaseCosts(GastosFinance.normalizeLot({...fields,costoFrozen:availableQuote("venta"),ventas:[]}))
     :"El costo y la logística se reparten entre todas las unidades.";
 }
 async function onSaveRent(){
@@ -1627,7 +1642,7 @@ function adjustQuantity(lot){
 function previewQuantity(){
   const cantidad=$("rentQuantityInput").valueAsNumber;
   $("rentQuantityStatus").textContent="";
-  $("rentQuantityPreview").textContent=validQuantity(cantidad)?unitCost({...quantityDraft,cantidad}):"";
+  $("rentQuantityPreview").innerHTML=validQuantity(cantidad)?purchaseCosts({...quantityDraft,cantidad}):"";
 }
 async function saveQuantity(event){
   event.preventDefault();
@@ -1800,9 +1815,8 @@ function renderStockItem(lot){
   li.className="item";
   li.innerHTML=`<strong>${escapeHtml(lot.nombre)}</strong>
     <div class="rentStock">${available} de ${lot.cantidad} en stock · ${sold} ${sold===1?"vendido":"vendidos"}</div>
-    <div class="muted">${unitCost(lot,sold)}</div>
+    ${purchaseCosts(lot,sold)}
     <details><summary>Compra del ${rateDateLabel(lot.fechaCompra)}</summary>
-      <div class="muted">Lote completo · ${formatAmount(lot.costoCurrency,lot.costo)} + logística ${formatAmount("ARS",lot.gastosLogisticos??0)}</div>
       ${rentConversion(lot)}
     </details>
     <div class="actions">
