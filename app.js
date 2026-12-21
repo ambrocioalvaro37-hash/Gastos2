@@ -14,7 +14,7 @@ let historicalBlueRows=[], historicalBlueRequest=null, historicalBlueRetryAt=0;
 const historicalBlueQuotes=new Map();
 let eventos=[], ingresos=[], fechasImp=[], rentabilidad=[];
 let snapshot=null, editingExpense=null, editingIncome=null, editingEvent=null, editingDate=null, sellingItem=null;
-let conversionDraft=null, backupDraft=null, availableDraft=null;
+let conversionDraft=null, backupDraft=null, availableDraft=null, quantityDraft=null;
 let calCurrent=new Date(); calCurrent.setDate(1);
 let calSelectedISO=todayISO();
 let historyDayISO=null;
@@ -66,7 +66,7 @@ async function init(){
     if(!e.target.closest("#bellWrap")) $("bellDropdown").classList.remove("open");
     if(!e.target.closest(".userMenuWrap")) $("userDropdown").classList.remove("open");
     const conversion=e.target.closest("button[data-conversion]");
-    if(conversion) openConversion(conversion.dataset.conversion,conversion.dataset.record);
+    if(conversion) openConversion(conversion.dataset.conversion,conversion.dataset.record,conversion.dataset.sale);
   });
 
   // Defaults
@@ -149,8 +149,17 @@ async function init(){
   $("btnSaveFechaImp").onclick=onSaveFechaImp;
   $("btnCancelFechaImp").onclick=()=>resetImportantDate(true);
   $("btnSaveRent").onclick=onSaveRent;
+  $("rentNew").open=!rentabilidad.length;
+  $("rentNew").oninput=previewPurchase;
+  $("rentQuantityInput").oninput=previewQuantity;
+  $("rentQuantityForm").onsubmit=saveQuantity;
+  $("btnCancelQuantity").onclick=()=>$("rentQuantityDialog").close();
+  $("rentQuantityDialog").onclose=()=>{quantityDraft=null;};
+  $("btnVentaAdjust").onclick=()=>adjustQuantity(sellingItem);
+  $("rentVentaPanel").oninput=previewSale;
+  $("rentVentaPanel").onclose=()=>{sellingItem=null;};
   $("btnConfirmVenta").onclick=onConfirmVenta;
-  $("btnCancelVenta").onclick=cancelVenta;
+  $("btnCancelVenta").onclick=()=>$("rentVentaPanel").close();
 
   // Backup
   $("btnExportBackup").onclick=exportBackup;
@@ -196,7 +205,7 @@ async function init(){
 function normalizeRecord(collection,record){
   if(collection==="gastos") return GastosFinance.normalizeExpense(record);
   if(collection==="ingresos") return GastosFinance.normalizeIncome(record);
-  if(collection==="rentabilidad") return GastosFinance.normalizeRent(record);
+  if(collection==="rentabilidad") return GastosFinance.normalizeLot(record);
   return record;
 }
 
@@ -229,6 +238,8 @@ function renderApp(){
   renderBalance();
   renderFechasImpList();
   renderRentabilidad();
+  previewPurchase();
+  if($("rentVentaPanel").open) previewSale();
   updateBellDot();
   if($("bellDropdown").classList.contains("open")) renderBellDropdown();
   $("btnPreviousBackup").hidden=!snapshot.hasPrevious;
@@ -1002,9 +1013,9 @@ function expenseConversion(g,collection="gastos"){
   return `<div class="muted">${formatAmount("ARS",g.ars)} · ${formatAmount("USD",g.usd)} · ${quoteLabel(g.frozen)}</div>`;
 }
 
-function pendingConversion(record,target,needsReview){
+function pendingConversion(record,target,needsReview,saleId=""){
   return `<div class="muted pendingConversion"><div>${needsReview?"Conversión por verificar":"Conversión pendiente"}</div>
-    <button class="ghost" data-conversion="${target}" data-record="${escapeHtml(record.id)}">Completar conversión</button></div>`;
+    <button class="ghost" data-conversion="${target}" data-record="${escapeHtml(record.id)}" data-sale="${escapeHtml(saleId)}">Completar conversión</button></div>`;
 }
 
 function quoteLabel(quote){
@@ -1031,16 +1042,22 @@ function renderConversionOffer(draft){
   $("btnUseAvailableQuote").hidden=!draft.quote;
 }
 
-function openConversion(target,id){
+function openConversion(target,id,saleId){
   const collections={gastos,ingresos,costo:rentabilidad,venta:rentabilidad};
   const record=collections[target]?.find(item=>item.id===id);
   if(!record) return;
-  const rental=target==="costo"||target==="venta";
-  const amount=rental?(target==="costo"?record.costo:record.precioVenta):record.amount;
-  const currency=rental?(target==="costo"?record.costoCurrency:record.precioVentaCurrency):record.currency;
-  const date=rental?(target==="costo"?record.fechaCompra:record.fechaVenta):record.date;
+  if(target==="ingresos"&&record.loteId){
+    const lot=rentabilidad.find(item=>item.id===record.loteId);
+    const sale=lot?.ventas.find(item=>item.id===record.ventaId);
+    if(sale&&matchesIncome(sale,record)&&!sale.precioVentaFrozen) return openConversion("venta",lot.id,sale.id);
+  }
+  const sale=target==="venta"?record.ventas.find(item=>item.id===saleId):null;
+  if(target==="venta"&&!sale) return;
+  const amount=sale?sale.precioVenta:target==="costo"?record.costo:record.amount;
+  const currency=sale?sale.precioVentaCurrency:target==="costo"?record.costoCurrency:record.currency;
+  const date=sale?sale.fechaVenta:target==="costo"?record.fechaCompra:record.date;
   const type=target==="gastos"?(record.rateType||"venta"):"venta";
-  const draft={target,record,amount,currency,date,type,quote:null};
+  const draft={target,record,sale,amount,currency,date,type,quote:null};
   conversionDraft=draft;
   $("conversionEntry").textContent=`${formatAmount(currency,amount)} · Movimiento del ${rateDateLabel(date)}`;
   const lookup=target==="gastos"&&date<todayISO()?requestHistoricalBlue():null;
@@ -1070,7 +1087,7 @@ function submitManualQuote(event){
 
 async function completeConversion(quote,trigger){
   if(!conversionDraft||!quote) return;
-  const {target,record,amount,currency}=conversionDraft;
+  const {target,record,sale,amount,currency}=conversionDraft;
   const converted=GastosFinance.convert(amount,currency,quote);
   if(isPending(converted)){
     $("conversionStatus").textContent="El monto convertido está fuera del rango admitido.";
@@ -1084,11 +1101,16 @@ async function completeConversion(quote,trigger){
       if(target==="gastos"||target==="ingresos"){
         const next=normalizeRecord(target,{...record,...converted,frozen:quote,updatedAt:new Date().toISOString()});
         changeRecord(data,target,record,next);
+      }else if(target==="costo"){
+        changeLot(data,record,{costoFrozen:quote});
       }else{
-        const next=target==="costo"
-          ?{...record,costoArs:converted.ars,costoUsd:converted.usd,costoFrozen:quote}
-          :{...record,precioVentaArs:converted.ars,precioVentaUsd:converted.usd,precioVentaFrozen:quote};
-        changeRecord(data,"rentabilidad",record,GastosFinance.normalizeRent(next));
+        const ventas=record.ventas.map(item=>item===sale?{...item,precioVentaFrozen:quote}:item);
+        changeLot(data,record,{ventas});
+        const income=linkedIncome(data.ingresos,record,sale);
+        if(income&&!income.frozen){
+          Object.assign(income,converted,{frozen:quote});
+          delete income.conversionNeedsReview;
+        }
       }
     },trigger,"conversionStatus");
     if(saved){$("conversionDialog").close();showToast("Conversión guardada");}
@@ -1378,6 +1400,11 @@ async function onSaveIngreso(){
   const sameAmount=previous?.amount===amt&&previous.currency===currency;
   const amounts=sameAmount?{ars:previous.ars,usd:previous.usd}:GastosFinance.convert(amt,currency,frozen);
   const record={...previous,id:previous?.id??crypto.randomUUID(),date:d,amount:amt,currency,...amounts,frozen,description:desc};
+  if(previous?.ventaId&&(!sameAmount||previous.date!==d||previous.description!==desc)){
+    if(!confirm("Este ingreso quedará separado de la venta original. La venta y el stock se conservan. ¿Guardar cambios?")) return;
+    delete record.loteId;
+    delete record.ventaId;
+  }
   if(await commit(data=>changeRecord(data,"ingresos",previous,record),"btnSaveIngreso")){
     resetIncome();
     showToast(isPending(record)?"Ingreso guardado. Conversión pendiente.":"Ingreso guardado ✅");
@@ -1417,7 +1444,8 @@ function resetIncome(cancelled=false){
 }
 function deleteIngreso(id){
   const record=ingresos.find(i=>i.id===id);
-  if(record&&confirm("¿Borrar este ingreso?")) commit(data=>changeRecord(data,"ingresos",record,null));
+  const message=record?.ventaId?"¿Borrar solo el ingreso? La venta y el stock se conservan.":"¿Borrar este ingreso?";
+  if(record&&confirm(message)) commit(data=>changeRecord(data,"ingresos",record,null));
 }
 function renderIncomeBalances(){
   const today=todayISO(), summary=$("accumulatedSummary");
@@ -1530,130 +1558,279 @@ function summaryCards(totals){
 function getCurrentTime(){const d=new Date();return `${String(d.getHours()).padStart(2,"0")}:${String(d.getMinutes()).padStart(2,"0")}`;}
 
 // RENTABILIDAD (reventa)
+function soldUnits(lot){
+  return lot.ventas.reduce((sum,sale)=>sum+sale.cantidad,0);
+}
+function stock(lot){
+  return lot.cantidad-soldUnits(lot);
+}
+function changeLot(data,previous,changes){
+  const next=GastosFinance.normalizeLot({...previous,...changes});
+  changeRecord(data,"rentabilidad",previous,next);
+}
+function validQuantity(n){
+  return Number.isSafeInteger(n)&&n>0;
+}
+function unitCost(lot,offset=0){
+  const part=GastosFinance.lotShare(lot,1,offset);
+  const total=part.costoArs===null?"":formatAmount("ARS",round2(part.costoArs+part.gastosLogisticos));
+  return `Por unidad ${total} · Costo ${formatAmount(lot.costoCurrency,part.costo)} + logística ${formatAmount("ARS",part.gastosLogisticos)}`;
+}
+function purchaseFields(){
+  return {
+    cantidad:$("rentCantidad").valueAsNumber,
+    costo:$("rentCosto").valueAsNumber,
+    costoCurrency:$("rentCostoCurrency").value,
+    gastosLogisticos:$("rentGastos").valueAsNumber||0
+  };
+}
+function previewPurchase(){
+  const fields=purchaseFields();
+  $("rentUnitPreview").textContent=validQuantity(fields.cantidad)&&fields.costo>0&&fields.gastosLogisticos>=0
+    ?unitCost(GastosFinance.normalizeLot({...fields,costoFrozen:availableQuote("venta"),ventas:[]}))
+    :"El costo y la logística se reparten entre todas las unidades.";
+}
 async function onSaveRent(){
   const nombre=$("rentNombre").value.trim(), fechaCompra=$("rentFechaCompra").value||todayISO();
-  const costoCurrency=$("rentCostoCurrency").value, costo=Number($("rentCosto").value);
-  const gastosLogisticos=Number($("rentGastos").value);
+  const fields=purchaseFields();
   if(!nombre){showToast("Escribí el nombre del producto","error");return;}
-  if(!Number.isFinite(costo)||costo<=0){showToast("Poné un costo válido","error");return;}
-  if(!Number.isFinite(gastosLogisticos)||gastosLogisticos<0){showToast("Poné un gasto logístico válido","error");return;}
-  const costoFrozen=availableQuote("venta");
-  const {ars:costoArs,usd:costoUsd}=GastosFinance.convert(costo,costoCurrency,costoFrozen);
-  const item={
-    id:crypto.randomUUID(),nombre,fechaCompra,costoCurrency,costo,costoArs,costoUsd,costoFrozen,
-    gastosLogisticos,estado:"inventario",fechaVenta:null,precioVenta:null,precioVentaCurrency:null,
-    precioVentaArs:null,precioVentaUsd:null,precioVentaFrozen:null,gananciaNetaArs:null,margenPct:null
-  };
+  if(!validQuantity(fields.cantidad)){showToast("Poné una cantidad entera mayor a cero","error");return;}
+  if(!($("rentCosto").validity.valid&&fields.costo>0)){showToast("Poné un costo total válido","error");return;}
+  if(!$("rentGastos").validity.valid){showToast("Poné un gasto logístico válido","error");return;}
+  const item=GastosFinance.normalizeLot({
+    id:crypto.randomUUID(),nombre,fechaCompra,...fields,costoFrozen:availableQuote("venta"),ventas:[]
+  });
   if(await commit(data=>changeRecord(data,"rentabilidad",null,item),"btnSaveRent")){
-    $("rentNombre").value="";$("rentCosto").value="";$("rentGastos").value="";
+    $("rentNombre").value="";$("rentCosto").value="";$("rentGastos").value="";$("rentCantidad").value="1";
+    previewPurchase();
+    $("rentNew").open=false;
     showToast("Producto guardado ✅");
   }
 }
-function startVenta(id){
-  sellingItem=rentabilidad.find(item=>item.id===id);
-  if(!sellingItem) return;
-  $("rentVentaNombre").textContent=sellingItem.nombre;
+
+// La cantidad inicial solo se ajusta antes de vender para no alterar ganancias anteriores.
+function adjustQuantity(lot){
+  if(!lot||lot.ventas.length) return;
+  quantityDraft=lot;
+  $("rentQuantityName").textContent=lot.nombre;
+  $("rentQuantityInput").value=lot.cantidad;
+  previewQuantity();
+  $("rentQuantityDialog").showModal();
+  $("rentQuantityInput").select();
+}
+function previewQuantity(){
+  const cantidad=$("rentQuantityInput").valueAsNumber;
+  $("rentQuantityStatus").textContent="";
+  $("rentQuantityPreview").textContent=validQuantity(cantidad)?unitCost({...quantityDraft,cantidad}):"";
+}
+async function saveQuantity(event){
+  event.preventDefault();
+  const previous=quantityDraft, cantidad=$("rentQuantityInput").valueAsNumber;
+  if(!previous||previous.ventas.length) return;
+  if(!validQuantity(cantidad)){
+    $("rentQuantityStatus").textContent="Poné una cantidad entera mayor a cero.";
+    return;
+  }
+  if(await commit(data=>changeLot(data,previous,{cantidad}),"btnSaveQuantity","rentQuantityStatus")){
+    if(sellingItem===previous){
+      sellingItem=rentabilidad.find(lot=>lot.id===previous.id);
+      previewSale();
+    }
+    $("rentQuantityDialog").close();
+  }
+}
+
+function startVenta(lot){
+  if(!stock(lot)) return;
+  sellingItem=lot;
+  $("rentVentaNombre").textContent=lot.nombre;
+  $("btnVentaAdjust").hidden=!!lot.ventas.length;
   setChoiceValue("rentFechaVenta",todayISO());
   setChoiceValue("rentVentaCurrency","ARS");
+  $("rentVentaCantidad").value="1";
   $("rentPrecioVenta").value="";
-  $("rentVentaPanel").style.display="block";
-  const reducedMotion=window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  $("rentVentaPanel").scrollIntoView({behavior:reducedMotion?"auto":"smooth",block:"center"});
+  $("rentVentaDesc").value="";
+  $("rentVentaIngreso").checked=false;
+  previewSale();
+  $("rentVentaPanel").showModal();
 }
-function cancelVenta(){
-  sellingItem=null;
-  $("rentVentaPanel").style.display="none";
+function matchesIncome(sale,income){
+  return income.amount===sale.precioVenta&&income.currency===sale.precioVentaCurrency&&income.date===sale.fechaVenta;
+}
+function linkedIncome(list,lot,sale){
+  return list.find(i=>i.loteId===lot.id&&i.ventaId===sale.id&&matchesIncome(sale,i));
+}
+function saleFields(){
+  const cantidad=$("rentVentaCantidad").valueAsNumber;
+  const price=$("rentPrecioVenta").valueAsNumber;
+  const cents=Math.round(price*100);
+  const validPrice=price>0&&cents/100===price&&Number.isSafeInteger(cents*cantidad);
+  return {
+    cantidad,fechaVenta:$("rentFechaVenta").value||todayISO(),
+    precioVentaCurrency:$("rentVentaCurrency").value,
+    precioVenta:validPrice?cents*cantidad/100:null,
+    precioVentaFrozen:availableQuote("venta"),
+    descripcion:$("rentVentaDesc").value.trim()
+  };
+}
+function previewSale(){
+  const lot=sellingItem;
+  if(!lot) return;
+  const sale=saleFields(), available=stock(lot);
+  $("rentVentaCantidad").max=available;
+  $("rentVentaStock").textContent=available===1?"1 unidad disponible":available+" unidades disponibles";
+  $("rentSingleHint").hidden=lot.cantidad!==1;
+  $("rentVentaStatus").textContent="";
+  const duplicate=ingresos.some(i=>matchesIncome(sale,i));
+  $("rentIngresoHint").textContent=duplicate
+    ?"Ya hay un ingreso de ese monto y fecha. Revisá si es el mismo antes de sumarlo."
+    :"Dejalo sin marcar si ya cargaste el ingreso.";
+  $("rentIngresoHint").classList.toggle("pendingConversion",duplicate);
+  const box=$("rentVentaPreview");
+  if(!validQuantity(sale.cantidad)||sale.cantidad>available){
+    box.textContent="Elegí una cantidad entera entre 1 y "+available+".";
+    return;
+  }
+  const part=GastosFinance.lotShare(lot,sale.cantidad,soldUnits(lot));
+  const {ars}=GastosFinance.convert(sale.precioVenta,sale.precioVentaCurrency,sale.precioVentaFrozen);
+  const {gananciaNetaArs:gain}=GastosFinance.profit(part.costoArs,ars,part.gastosLogisticos);
+  const pending=sale.precioVenta&&gain===null;
+  box.innerHTML=`<div>Total a cobrar <strong>${formatAmount(sale.precioVentaCurrency,sale.precioVenta)}</strong></div>
+    <div>Costo <span>${formatAmount(lot.costoCurrency,part.costo)}</span></div>
+    <div>Logística <span>${formatAmount("ARS",part.gastosLogisticos)}</span></div>
+    <div>Stock restante <span>${available-sale.cantidad}</span></div>
+    <div>Ganancia <span class="${financialClass(gain)}">${pending?"Falta cotización":formatAmount("ARS",gain)}</span></div>`;
 }
 async function onConfirmVenta(){
   const previous=sellingItem;
   if(!previous) return;
-  const fechaVenta=$("rentFechaVenta").value||todayISO();
-  const precioVentaCurrency=$("rentVentaCurrency").value, precioVenta=Number($("rentPrecioVenta").value);
-  if(!Number.isFinite(precioVenta)||precioVenta<=0){showToast("Poné un precio de venta válido","error");return;}
-  const precioVentaFrozen=availableQuote("venta");
-  const {ars:precioVentaArs,usd:precioVentaUsd}=GastosFinance.convert(precioVenta,precioVentaCurrency,precioVentaFrozen);
-  const next=GastosFinance.normalizeRent({...previous,estado:"vendido",fechaVenta,precioVenta,precioVentaCurrency,
-    precioVentaArs,precioVentaUsd,precioVentaFrozen});
-  if(await commit(data=>changeRecord(data,"rentabilidad",previous,next),"btnConfirmVenta")){
-    cancelVenta();
-    showToast("Venta registrada ✅");
+  const sale={...saleFields(),id:crypto.randomUUID()};
+  const status=$("rentVentaStatus");
+  if(!validQuantity(sale.cantidad)||sale.cantidad>stock(previous)){
+    status.textContent="Revisá la cantidad y el stock disponible.";
+    return;
+  }
+  if(!sale.precioVenta){
+    status.textContent="Poné un precio por unidad mayor a cero con hasta dos decimales.";
+    return;
+  }
+  if(sale.fechaVenta<previous.fechaCompra){
+    status.textContent="La fecha de venta es anterior a la compra.";
+    return;
+  }
+  const addIncome=$("rentVentaIngreso").checked;
+  const duplicate=addIncome&&ingresos.some(i=>matchesIncome(sale,i));
+  if(duplicate&&
+    !confirm("Ya hay un ingreso del mismo monto y fecha. ¿Querés registrar otro ingreso por esta venta?")) return;
+  const saved=await commit(data=>{
+    changeLot(data,previous,{ventas:[...previous.ventas,sale]});
+    if(addIncome){
+      if(!duplicate&&data.ingresos.some(i=>matchesIncome(sale,i))){
+        throw new Error("Se registró un ingreso del mismo monto y fecha en otra pestaña. Revisalo antes de confirmar.");
+      }
+      const income=GastosFinance.normalizeIncome({
+        id:crypto.randomUUID(),loteId:previous.id,ventaId:sale.id,
+        date:sale.fechaVenta,amount:sale.precioVenta,currency:sale.precioVentaCurrency,
+        frozen:sale.precioVentaFrozen,description:sale.descripcion||"Venta de "+previous.nombre
+      });
+      changeRecord(data,"ingresos",null,income);
+    }
+  },"btnConfirmVenta","rentVentaStatus");
+  if(saved){
+    $("rentVentaPanel").close();
+    showToast(addIncome?"Venta e ingreso registrados ✅":"Venta registrada ✅");
   }
 }
-async function volverInventario(id){
-  const item=rentabilidad.find(r=>r.id===id);
-  if(!item||!confirm("¿Deshacer la venta y volver a inventario?")) return;
-  const next=GastosFinance.normalizeRent({...item,estado:"inventario",fechaVenta:null,precioVenta:null,precioVentaCurrency:null});
-  if(await commit(data=>changeRecord(data,"rentabilidad",item,next))) showToast("Venta deshecha");
+async function volverInventario(lot,sale){
+  const income=linkedIncome(ingresos,lot,sale);
+  const message=income
+    ?`¿Deshacer la venta, reponer el stock y borrar el ingreso asociado de ${formatAmount(income.currency,income.amount)}?`
+    :"¿Deshacer esta venta y reponer el stock?";
+  if(!confirm(message)) return;
+  if(await commit(data=>{
+    changeLot(data,lot,{ventas:lot.ventas.filter(item=>item.id!==sale.id)});
+    if(income) changeRecord(data,"ingresos",income,null);
+  })) showToast("Venta deshecha");
 }
-function deleteRent(id){
-  const item=rentabilidad.find(record=>record.id===id);
-  if(item&&confirm("¿Borrar este producto?")) commit(data=>changeRecord(data,"rentabilidad",item,null));
+function deleteRent(lot){
+  if(!lot.ventas.length&&confirm("¿Borrar este lote del inventario?")){
+    commit(data=>changeRecord(data,"rentabilidad",lot,null));
+  }
 }
-function rentConversion(item,target){
-  const buy=target==="costo";
-  const ars=buy?item.costoArs:item.precioVentaArs, usd=buy?item.costoUsd:item.precioVentaUsd;
-  const quote=buy?item.costoFrozen:item.precioVentaFrozen;
-  const needsReview=buy?item.costoNeedsReview:item.precioVentaNeedsReview;
-  if(ars===null||usd===null) return pendingConversion(item,target,needsReview);
+
+function rentConversion(lot,sale=null){
+  const ars=sale?sale.precioVentaArs:lot.costoArs, usd=sale?sale.precioVentaUsd:lot.costoUsd;
+  const quote=sale?sale.precioVentaFrozen:lot.costoFrozen;
+  if(ars===null||usd===null){
+    return pendingConversion(lot,sale?"venta":"costo",sale?sale.precioVentaNeedsReview:lot.costoNeedsReview,sale?.id);
+  }
   return `<div class="muted">${formatAmount("ARS",ars)} · ${formatAmount("USD",usd)} · ${quoteLabel(quote)}</div>`;
 }
+function renderStockItem(lot){
+  const sold=soldUnits(lot), available=lot.cantidad-sold;
+  const li=document.createElement("li");
+  li.className="item";
+  li.innerHTML=`<strong>${escapeHtml(lot.nombre)}</strong>
+    <div class="rentStock">${available} de ${lot.cantidad} en stock · ${sold} ${sold===1?"vendido":"vendidos"}</div>
+    <div class="muted">${unitCost(lot,sold)}</div>
+    <details><summary>Compra del ${rateDateLabel(lot.fechaCompra)}</summary>
+      <div class="muted">Lote completo · ${formatAmount(lot.costoCurrency,lot.costo)} + logística ${formatAmount("ARS",lot.gastosLogisticos??0)}</div>
+      ${rentConversion(lot)}
+    </details>
+    <div class="actions">
+      <button class="rent" data-vender>Vender</button>
+      ${lot.ventas.length?"":'<button class="ghost" data-quantity>Ajustar cantidad</button><button class="ghost" data-delrent>Borrar</button>'}
+    </div>`;
+  li.querySelector("details").open=lot.costoArs===null||lot.costoUsd===null;
+  li.querySelector("[data-vender]").onclick=()=>startVenta(lot);
+  if(!lot.ventas.length){
+    li.querySelector("[data-quantity]").onclick=()=>adjustQuantity(lot);
+    li.querySelector("[data-delrent]").onclick=()=>deleteRent(lot);
+  }
+  return li;
+}
+function renderSaleItem({lot,sale}){
+  const li=document.createElement("li");
+  li.className="item";
+  const gain=sale.gananciaNetaArs;
+  const income=linkedIncome(ingresos,lot,sale);
+  li.innerHTML=`<strong>${escapeHtml(lot.nombre)} × ${sale.cantidad}</strong>
+    ${sale.descripcion?`<div>${escapeHtml(sale.descripcion)}</div>`:""}
+    <div class="muted">${rateDateLabel(sale.fechaVenta)} · Venta ${formatAmount(sale.precioVentaCurrency,sale.precioVenta)}</div>
+    <div class="muted">Costo ${formatAmount(lot.costoCurrency,sale.parte.costo)} + logística ${formatAmount("ARS",sale.parte.gastosLogisticos)}</div>
+    ${gain===null?'<div class="muted pendingConversion">Ganancia y margen pendientes</div>'
+      :`<div class="rentResult ${financialClass(gain)}">Ganancia ${formatAmount("ARS",gain)} · ${fmtNum(sale.margenPct)}%</div>`}
+    ${income?'<div class="muted">Cobro registrado en Ingresos</div>':""}
+    <details><summary>Cotizaciones guardadas</summary>
+      <div class="muted">Compra del lote · ${rateDateLabel(lot.fechaCompra)}</div>${rentConversion(lot)}
+      <div class="muted">Venta · ${rateDateLabel(sale.fechaVenta)}</div>${rentConversion(lot,sale)}
+    </details>
+    <div class="actions"><button class="ghost" data-undo>Deshacer venta</button></div>`;
+  li.querySelector("details").open=gain===null;
+  li.querySelector("[data-undo]").onclick=()=>volverInventario(lot,sale);
+  return li;
+}
 function renderRentabilidad(){
-  const inventario=rentabilidad.filter(r=>r.estado==="inventario");
-  const vendidos=rentabilidad.filter(r=>r.estado==="vendido");
-
-  $("rentTotalVendidos").textContent=vendidos.length;
-  $("rentTotalInventario").textContent=inventario.length;
-  const calculated=vendidos.filter(v=>Number.isFinite(v.margenPct));
-  const margenProm=calculated.length?round2(calculated.reduce((s,v)=>s+v.margenPct,0)/calculated.length):null;
-  const pending=vendidos.length-calculated.length;
-  const average=$("rentMargenProm");
-  average.textContent=margenProm!==null?`${margenProm}%`:"—";
-  average.classList.toggle("financial-positive",!pending&&margenProm>0);
-  average.classList.toggle("financial-negative",!pending&&margenProm<0);
+  const inventario=rentabilidad.filter(lot=>stock(lot)>0);
+  const ventas=rentabilidad.flatMap(lot=>lot.ventas.slice().reverse().map(sale=>({lot,sale})))
+    .sort((a,b)=>b.sale.fechaVenta.localeCompare(a.sale.fechaVenta));
+  const calculated=ventas.filter(({sale})=>Number.isFinite(sale.margenPct));
+  const pending=ventas.length-calculated.length;
+  $("rentTotalVendidos").textContent=ventas.reduce((sum,{sale})=>sum+sale.cantidad,0);
+  $("rentTotalInventario").textContent=inventario.reduce((sum,lot)=>sum+stock(lot),0);
+  const average=calculated.length?round2(calculated.reduce((sum,{sale})=>sum+sale.margenPct,0)/calculated.length):null;
+  const total=calculated.length?round2(calculated.reduce((sum,{sale})=>sum+sale.gananciaNetaArs,0)):null;
+  $("rentMargenProm").textContent=average===null?"—":fmtNum(average)+"%";
+  $("rentMargenProm").className=financialClass(average);
+  $("rentProfitLabel").textContent=pending?"Ganancia parcial":"Ganancia";
+  $("rentProfit").textContent=formatAmount("ARS",total);
+  $("rentProfit").className=financialClass(total);
   $("rentPending").hidden=!pending;
   $("rentPending").textContent=`${pending} ${pending===1?"venta pendiente":"ventas pendientes"} de cálculo de margen.`;
-
-  const ulInv=$("rentInventarioList"); ulInv.innerHTML="";
   $("rentInventarioEmpty").style.display=inventario.length?"none":"";
-  inventario.forEach(r=>{
-    const costoTxt=formatAmount(r.costoCurrency,r.costo);
-    const li=document.createElement("li");li.className="item";
-    li.innerHTML=`<div class="itemTop"><div>
-        <strong>${escapeHtml(r.nombre)}</strong>
-        <div class="muted">Compra: ${escapeHtml(r.fechaCompra)} • Costo: ${costoTxt} • Logística: ${formatAmount("ARS",r.gastosLogisticos??0)}</div>
-        ${rentConversion(r,"costo")}
-      </div>
-      <div class="actions">
-        <button class="rent" data-vender="${escapeHtml(r.id)}" style="width:auto;">Vender</button>
-        <button class="ghost" data-delrent="${escapeHtml(r.id)}">Borrar</button>
-      </div></div>`;
-    ulInv.appendChild(li);
-  });
-  ulInv.querySelectorAll("button[data-vender]").forEach(b=>b.onclick=()=>startVenta(b.getAttribute("data-vender")));
-  ulInv.querySelectorAll("button[data-delrent]").forEach(b=>b.onclick=()=>deleteRent(b.getAttribute("data-delrent")));
-
-  const ulVen=$("rentVendidosList"); ulVen.innerHTML="";
-  $("rentVendidosEmpty").style.display=vendidos.length?"none":"";
-  vendidos.forEach(r=>{
-    const calculated=Number.isFinite(r.gananciaNetaArs)&&Number.isFinite(r.margenPct);
-    const li=document.createElement("li");li.className="item";
-    li.innerHTML=`<div class="itemTop"><div>
-        <strong>${escapeHtml(r.nombre)}</strong>
-        <div class="muted">Compra: ${escapeHtml(r.fechaCompra)} • Costo: ${formatAmount(r.costoCurrency,r.costo)}</div>
-        ${rentConversion(r,"costo")}
-        <div class="muted" style="margin-top:8px;">Venta: ${escapeHtml(r.fechaVenta)} • Precio: ${formatAmount(r.precioVentaCurrency,r.precioVenta)}</div>
-        ${rentConversion(r,"venta")}
-        ${calculated?`<div class="${financialClass(r.gananciaNetaArs)}" style="font-weight:800;margin-top:4px;">Ganancia neta: ${formatAmount("ARS",r.gananciaNetaArs)} (Margen: ${r.margenPct}%)</div>`
-          :'<div class="muted pendingConversion">Ganancia y margen pendientes</div>'}
-      </div>
-      <div class="actions">
-        <button class="ghost" data-undo="${escapeHtml(r.id)}">Deshacer</button>
-        <button class="ghost" data-delrent="${escapeHtml(r.id)}">Borrar</button>
-      </div></div>`;
-    ulVen.appendChild(li);
-  });
-  ulVen.querySelectorAll("button[data-undo]").forEach(b=>b.onclick=()=>volverInventario(b.getAttribute("data-undo")));
-  ulVen.querySelectorAll("button[data-delrent]").forEach(b=>b.onclick=()=>deleteRent(b.getAttribute("data-delrent")));
+  $("rentInventarioList").replaceChildren(...inventario.map(renderStockItem));
+  $("rentVendidosEmpty").style.display=ventas.length?"none":"";
+  $("rentVendidosList").replaceChildren(...ventas.map(renderSaleItem));
 }
 
 // FECHAS IMPORTANTES

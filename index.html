@@ -295,7 +295,7 @@ button:disabled{opacity:.5; cursor:not-allowed;}
 .monthlyRows dd{ margin:0; font-size:13px; font-weight:700; overflow-wrap:anywhere; }
 .monthlySummary details{ margin-top:12px; }
 .monthlySummary details .monthlyRows{ margin-top:8px; }
-:is(#panelSettings, .monthlySummary details, .availableMoney) > summary{
+:is(#panelSettings, .monthlySummary details, .availableMoney, #rentNew) > summary{
   display:flex;
   align-items:center;
   justify-content:space-between;
@@ -304,8 +304,8 @@ button:disabled{opacity:.5; cursor:not-allowed;}
   font-weight:700;
   list-style:none;
 }
-:is(#panelSettings, .monthlySummary details, .availableMoney) > summary::-webkit-details-marker{ display:none; }
-:is(#panelSettings, .monthlySummary details, .availableMoney) > summary::after{
+:is(#panelSettings, .monthlySummary details, .availableMoney, #rentNew) > summary::-webkit-details-marker{ display:none; }
+:is(#panelSettings, .monthlySummary details, .availableMoney, #rentNew) > summary::after{
   content:"";
   width:8px;
   height:8px;
@@ -316,18 +316,18 @@ button:disabled{opacity:.5; cursor:not-allowed;}
   transform:rotate(45deg);
   transition:transform 170ms var(--ease-out);
 }
-:is(#panelSettings, .monthlySummary details, .availableMoney)[open] > summary::after{ transform:rotate(225deg); }
+:is(#panelSettings, .monthlySummary details, .availableMoney, #rentNew)[open] > summary::after{ transform:rotate(225deg); }
 
 /* El contenido nativo de details conserva su interacción cuando no admite animación. */
 @supports selector(details::details-content) and (interpolate-size:allow-keywords){
-  :is(#panelSettings, .monthlySummary details, .availableMoney){ interpolate-size:allow-keywords; }
-  :is(#panelSettings, .monthlySummary details, .availableMoney)::details-content{
+  :is(#panelSettings, .monthlySummary details, .availableMoney, #rentNew){ interpolate-size:allow-keywords; }
+  :is(#panelSettings, .monthlySummary details, .availableMoney, #rentNew)::details-content{
     overflow:clip;
     block-size:0;
     opacity:0;
     transition:block-size 180ms var(--ease-out), opacity 150ms ease, content-visibility 180ms allow-discrete;
   }
-  :is(#panelSettings, .monthlySummary details, .availableMoney)[open]::details-content{ block-size:auto; opacity:1; }
+  :is(#panelSettings, .monthlySummary details, .availableMoney, #rentNew)[open]::details-content{ block-size:auto; opacity:1; }
 }
 
 #btnSave.is-saved{ background:var(--good); border-color:var(--good); color:var(--bg0); }
@@ -533,7 +533,7 @@ body[data-storage="loading"] main{ visibility:hidden; }
   }
   .ratesPrices .pill{ flex:1 1 0; padding-inline:4px; }
   #btnRefreshRates{ max-width:120px; padding-inline:8px; }
-  dialog:is(.methodPicker,.datePicker,.timePicker,.availableMoneyDialog){
+  dialog:is(.methodPicker,.datePicker,.timePicker,.availableMoneyDialog,.rentDialog){
     position:fixed;
     inset:auto 0 0;
     width:100%;
@@ -606,6 +606,55 @@ body[data-storage="loading"] main{ visibility:hidden; }
 .subcard{ background:var(--bg0); box-shadow:none; }
 #viewIngresos > h2{ color:var(--good); }
 
+/* Lotes y ventas */
+#viewRentabilidad, .rentDialog{ overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
+.rentStats{ display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; }
+.rentStats > div, .rentBreakdown{
+  background:var(--bg0); border:1px solid var(--stroke); border-radius:12px;
+  padding:10px 12px; color:var(--muted); font-size:12px;
+}
+.rentStats strong{ display:block; margin-top:4px; color:var(--text); font-size:17px; }
+.rentStats .financial-positive{ color:var(--good); }
+.rentStats .financial-negative{ color:var(--danger); }
+#rentTotalInventario{ color:var(--accent2); }
+#rentNew, .rentBreakdown{ margin-top:12px; }
+#rentNew > summary{ min-height:44px; }
+#rentNew{ padding-block:4px; }
+#btnSaveRent{ margin-bottom:10px; min-height:44px; }
+.rentFields{ display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; margin-top:10px; }
+.rentFields > div{ display:flex; flex-direction:column; justify-content:end; }
+.rentFields input{ min-height:50px; }
+.rentWide{ grid-column:1/-1; }
+.rentDialog{ overscroll-behavior:contain; }
+.rentDialog .dialogActions button{ min-height:44px; }
+.rentDialog .dialogStatus:empty{ margin:0; }
+.rentDialog .dialogStatus:not(:empty){ color:var(--danger); }
+.rentStockRow, .rentBreakdown > div{ display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:4px 10px; }
+.rentStockRow{ min-height:32px; }
+.rentStockRow button{ width:auto; font-size:12px; min-height:40px; color:var(--accent2); }
+.rentBreakdown > div{ font-size:13px; margin-top:5px; }
+.rentBreakdown > div:first-child{ margin:0; color:var(--text); }
+.rentBreakdown > div:last-child{ border-top:1px solid var(--stroke); padding-top:8px; font-weight:700; font-size:15px; }
+.rentIncomeToggle{ min-height:42px; display:flex; align-items:center; gap:9px; margin:4px 0 0; color:var(--text); font-size:14px; cursor:pointer; }
+.rentIncomeToggle input{ width:19px; height:19px; margin:0; accent-color:var(--accent); }
+#viewRentabilidad .item{ display:grid; gap:6px; padding:14px 0; }
+#viewRentabilidad .actions{ margin-top:4px; flex-wrap:wrap; }
+#viewRentabilidad .actions button{ min-height:44px; }
+#viewRentabilidad .actions .rent{ flex:1 0 auto; }
+#viewRentabilidad .item details summary{ color:var(--accent2); font-size:13px; cursor:pointer; padding:6px 0; }
+.rentStock{ font-size:13px; color:var(--accent2); font-weight:600; }
+.rentResult{ font-size:14px; font-weight:700; }
+@media (max-width:700px){
+  .rentStats{ grid-template-columns:repeat(2,minmax(0,1fr)); }
+  dialog.rentDialog{ max-height:95vh; max-height:95dvh; }
+  .rentDialog .dialogActions .rent{ flex:1.6; }
+}
+@media (min-width:701px){
+  #rentNew .rentFields{ grid-template-columns:repeat(4,minmax(0,1fr)); }
+  #rentNew .rentWide{ grid-column:span 2; }
+  #viewRentabilidad .actions .rent{ flex:none; min-width:130px; }
+}
+
 /* Toasts */
 #toastContainer{
   position:fixed; left:50%; bottom:24px; transform:translateX(-50%);
@@ -630,7 +679,7 @@ body[data-storage="loading"] main{ visibility:hidden; }
     transition:none !important;
     scroll-behavior:auto !important;
   }
-  :is(#panelSettings, .monthlySummary details, .availableMoney)::details-content{ transition:none; }
+  :is(#panelSettings, .monthlySummary details, .availableMoney, #rentNew)::details-content{ transition:none; }
 }
 </style></head><body data-storage="loading">
 <div class="appShell">
@@ -901,39 +950,27 @@ body[data-storage="loading"] main{ visibility:hidden; }
   <section class="card" id="viewRentabilidad" style="margin-top:12px;display:none;">
     <h2>📦 Rentabilidad</h2>
 
-    <div class="row" style="margin-bottom:14px;">
-      <div class="pill">Vendidos: <strong id="rentTotalVendidos">0</strong></div>
-      <div class="pill">Margen promedio: <strong id="rentMargenProm">—</strong></div>
-      <div class="pill">En inventario: <strong id="rentTotalInventario">0</strong></div>
+    <div class="rentStats">
+      <div>Disponibles<strong id="rentTotalInventario">0</strong></div>
+      <div>Vendidos<strong id="rentTotalVendidos">0</strong></div>
+      <div><span id="rentProfitLabel">Ganancia</span><strong id="rentProfit">—</strong></div>
+      <div>Margen promedio<strong id="rentMargenProm">—</strong></div>
     </div>
     <div class="muted pendingConversion" id="rentPending" hidden></div>
 
-    <div class="card subcard" style="margin-top:0;">
-      <h2 style="margin:0 0 10px;font-size:16px;">➕ Registrar producto</h2>
-      <div class="row">
-        <div style="flex:2;min-width:180px;"><label>Producto</label><input id="rentNombre" placeholder="PS5, iPhone 13..."/></div>
-        <div style="flex:1;min-width:140px;"><label id="rentFechaCompraLabel" for="rentFechaCompra">Fecha compra</label><input type="date" id="rentFechaCompra" data-date-picker/></div>
+    <details class="card subcard" id="rentNew">
+      <summary>Registrar producto</summary>
+      <div class="rentFields">
+        <div class="rentWide"><label for="rentNombre">Producto</label><input id="rentNombre" placeholder="Nombre del producto"/></div>
+        <div><label for="rentCantidad">Cantidad comprada</label><input type="number" id="rentCantidad" value="1" min="1" step="1" inputmode="numeric"/></div>
+        <div><label id="rentFechaCompraLabel" for="rentFechaCompra">Fecha de compra</label><input type="date" id="rentFechaCompra" data-date-picker/></div>
+        <div><label id="rentCostoCurrencyLabel" for="rentCostoCurrency">Moneda del costo</label><select id="rentCostoCurrency" data-choice="segments"><option value="ARS">ARS</option><option value="USD">USD</option></select></div>
+        <div><label for="rentCosto">Costo total del lote</label><input type="number" min="0.01" step="0.01" inputmode="decimal" id="rentCosto" placeholder="0,00"/></div>
+        <div class="rentWide"><label for="rentGastos">Logística total en ARS (opcional)</label><input type="number" min="0" step="0.01" inputmode="decimal" id="rentGastos" placeholder="0,00"/></div>
       </div>
-      <div class="row" style="margin-top:10px;">
-        <div style="flex:1;min-width:110px;"><label id="rentCostoCurrencyLabel" for="rentCostoCurrency">Moneda costo</label><select id="rentCostoCurrency" data-choice="segments"><option value="ARS">ARS</option><option value="USD">USD</option></select></div>
-        <div style="flex:1;min-width:150px;"><label>Costo del producto</label><input type="number" id="rentCosto" placeholder="300"/></div>
-        <div style="flex:1;min-width:170px;"><label>Gastos logísticos (ARS)</label><input type="number" id="rentGastos" placeholder="15000"/></div>
-      </div>
-      <button class="rent" id="btnSaveRent" style="margin-top:10px;">Guardar producto</button>
-    </div>
-
-    <div id="rentVentaPanel" class="card subcard" style="margin-top:12px;display:none;">
-      <h2 style="margin:0 0 10px;font-size:16px;">💰 Marcar como vendido: <span id="rentVentaNombre"></span></h2>
-      <div class="row">
-        <div style="flex:1;min-width:140px;"><label id="rentFechaVentaLabel" for="rentFechaVenta">Fecha venta</label><input type="date" id="rentFechaVenta" data-date-picker/></div>
-        <div style="flex:1;min-width:110px;"><label id="rentVentaCurrencyLabel" for="rentVentaCurrency">Moneda venta</label><select id="rentVentaCurrency" data-choice="segments"><option value="ARS">ARS</option><option value="USD">USD</option></select></div>
-        <div style="flex:1;min-width:150px;"><label>Precio de venta</label><input type="number" id="rentPrecioVenta" placeholder="450000"/></div>
-      </div>
-      <div class="row" style="margin-top:10px;">
-        <button class="rent" id="btnConfirmVenta" style="width:auto;">Confirmar venta</button>
-        <button class="ghost" id="btnCancelVenta" style="width:auto;">Cancelar</button>
-      </div>
-    </div>
+      <p class="muted" id="rentUnitPreview" aria-live="polite">El costo y la logística se reparten entre todas las unidades.</p>
+      <button class="rent" id="btnSaveRent">Guardar producto</button>
+    </details>
 
     <div style="margin-top:16px;">
       <h2 style="margin:0 0 10px;">📥 En inventario</h2>
@@ -998,6 +1035,47 @@ body[data-storage="loading"] main{ visibility:hidden; }
   </form>
 </dialog>
 
+<dialog class="card rentDialog" id="rentQuantityDialog" aria-labelledby="rentQuantityTitle">
+  <h2 id="rentQuantityTitle">Ajustar cantidad</h2>
+  <p id="rentQuantityName"></p>
+  <p class="muted">Se mantienen el costo total, la logística y la cotización de la compra.</p>
+  <form id="rentQuantityForm" novalidate>
+    <label for="rentQuantityInput">Unidades compradas en total</label>
+    <input type="number" min="1" step="1" inputmode="numeric" id="rentQuantityInput" required/>
+    <p id="rentQuantityPreview" class="muted" aria-live="polite"></p>
+    <p id="rentQuantityStatus" class="muted dialogStatus" role="alert"></p>
+    <div class="dialogActions">
+      <button type="button" class="ghost" id="btnCancelQuantity">Cancelar</button>
+      <button class="primary" id="btnSaveQuantity">Guardar cantidad</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog class="card rentDialog" id="rentVentaPanel" aria-labelledby="rentVentaTitle">
+  <h2 id="rentVentaTitle">Registrar venta</h2>
+  <strong id="rentVentaNombre"></strong>
+  <div class="rentStockRow">
+    <span class="muted" id="rentVentaStock"></span>
+    <button class="ghost" id="btnVentaAdjust" type="button">Ajustar cantidad</button>
+  </div>
+  <div class="muted pendingConversion" id="rentSingleHint" hidden>Si compraste varias unidades, ajustá la cantidad del lote antes de vender.</div>
+  <div class="rentFields">
+    <div><label id="rentFechaVentaLabel" for="rentFechaVenta">Fecha de venta</label><input type="date" id="rentFechaVenta" data-date-picker/></div>
+    <div><label id="rentVentaCurrencyLabel" for="rentVentaCurrency">Moneda de venta</label><select id="rentVentaCurrency" data-choice="segments"><option value="ARS">ARS</option><option value="USD">USD</option></select></div>
+    <div><label for="rentVentaCantidad">Cantidad a vender</label><input type="number" min="1" step="1" inputmode="numeric" id="rentVentaCantidad" value="1"/></div>
+    <div><label for="rentPrecioVenta">Precio por unidad</label><input type="number" min="0.01" step="0.01" inputmode="decimal" id="rentPrecioVenta" placeholder="0,00"/></div>
+    <div class="rentWide"><label for="rentVentaDesc">Descripción (opcional)</label><input id="rentVentaDesc" placeholder="Ej. Modelo, color y talle"/></div>
+  </div>
+  <div class="rentBreakdown" id="rentVentaPreview" aria-live="polite"></div>
+  <label class="rentIncomeToggle"><input type="checkbox" id="rentVentaIngreso"/>Sumar el cobro a Ingresos</label>
+  <div class="muted" id="rentIngresoHint">Dejalo sin marcar si ya cargaste el ingreso.</div>
+  <div id="rentVentaStatus" class="muted dialogStatus" role="alert"></div>
+  <div class="dialogActions">
+    <button class="ghost" id="btnCancelVenta">Cancelar</button>
+    <button class="rent" id="btnConfirmVenta">Confirmar venta</button>
+  </div>
+</dialog>
+
 <dialog class="card availableMoneyDialog" id="availableMoneyDialog" aria-labelledby="availableMoneyDialogTitle">
   <h2 id="availableMoneyDialogTitle">Ajustar dinero disponible</h2>
   <form id="availableMoneyForm">
@@ -1039,4 +1117,4 @@ body[data-storage="loading"] main{ visibility:hidden; }
   </div>
 </dialog>
 
-<script src="finance.js?v=13"></script><script src="storage.js?v=13"></script><script src="app.js?v=13"></script></body></html>
+<script src="finance.js?v=14"></script><script src="storage.js?v=14"></script><script src="app.js?v=14"></script></body></html>

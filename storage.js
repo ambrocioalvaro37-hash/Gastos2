@@ -87,8 +87,11 @@
   function optional(value,validate){
     return value==null || validate(value);
   }
+  function identifier(value){
+    return text(value) && /^[\w.-]+$/.test(value);
+  }
   function record(value,field){
-    check(object(value) && text(value.id) && /^[\w.-]+$/.test(value.id),field);
+    check(object(value) && identifier(value.id),field);
     check(optional(value.createdAt,timestamp) && optional(value.updatedAt,timestamp),field);
   }
 
@@ -130,22 +133,47 @@
     return value.frozen===undefined ? value : {...value, frozen:quote(value.frozen,field,legacy)};
   }
 
-  function rental(value,field,legacy){
-    check(nonempty(value.nombre) && date(value.fechaCompra) && positive(value.costo) && currency(value.costoCurrency),field);
-    // Older versions allowed a negative logistics adjustment. Preserve it on restore.
-    check(optional(value.gastosLogisticos,Number.isFinite)
-      && optional(value.costoArs,amount) && optional(value.costoUsd,amount),field);
-    check(value.estado==="inventario" || value.estado==="vendido",field);
-    if(value.estado==="vendido"){
+  function quantity(value){
+    return Number.isSafeInteger(value) && value>0;
+  }
+
+  function sale(value,field,legacy,required){
+    if(required){
       check(date(value.fechaVenta) && positive(value.precioVenta) && currency(value.precioVentaCurrency),field);
     }
     check(optional(value.fechaVenta,date) && optional(value.precioVenta,positive)
       && optional(value.precioVentaCurrency,currency)
       && optional(value.precioVentaArs,amount) && optional(value.precioVentaUsd,amount)
       && optional(value.gananciaNetaArs,Number.isFinite) && optional(value.margenPct,Number.isFinite),field);
-    quote(value.costoFrozen,field,legacy);
-    quote(value.precioVentaFrozen,field,legacy);
-    return value;
+    return value.precioVentaFrozen===undefined ? value : {
+      ...value, precioVentaFrozen:quote(value.precioVentaFrozen,field,legacy)
+    };
+  }
+
+  function rental(value,field,legacy){
+    check(nonempty(value.nombre) && date(value.fechaCompra) && positive(value.costo) && currency(value.costoCurrency),field);
+    // Older versions allowed a negative logistics adjustment. Preserve it on restore.
+    check(optional(value.gastosLogisticos,Number.isFinite)
+      && optional(value.costoArs,amount) && optional(value.costoUsd,amount),field);
+    const purchase = value.costoFrozen===undefined ? value : {
+      ...value, costoFrozen:quote(value.costoFrozen,field,legacy)
+    };
+    check(value.estado==="inventario" || value.estado==="vendido",field);
+    if(!Object.hasOwn(value,"cantidad") && !Object.hasOwn(value,"ventas")){
+      return sale(purchase,field,legacy,value.estado==="vendido");
+    }
+    check(quantity(value.cantidad),field);
+    const flatSale = ["fechaVenta","precioVenta","precioVentaCurrency","precioVentaArs","precioVentaUsd",
+      "precioVentaFrozen","precioVentaNeedsReview","gananciaNetaArs","margenPct"];
+    check(flatSale.every(key => value[key]==null),field);
+    let remaining = value.cantidad;
+    const ventas = records(value.ventas,`${field}, venta`,(entry,saleField) => {
+      check(quantity(entry.cantidad) && entry.cantidad<=remaining && optional(entry.descripcion,text),saleField);
+      remaining -= entry.cantidad;
+      return sale(entry,saleField,legacy,true);
+    });
+    check((value.estado==="vendido") === (remaining===0),field);
+    return {...purchase, ventas};
   }
 
   function parseBackup(input){
@@ -179,8 +207,15 @@
       check(optional(entry.category,text) && optional(entry.method,text) && optional(entry.note,text),field);
       return financialRecord(entry,field,legacy);
     }).filter(Boolean);
+    const linkedSales = new Set();
     const ingresos = records(value.ingresos,"ingresos",(entry,field) => {
       check(text(entry.description),field);
+      if(Object.hasOwn(entry,"loteId") || Object.hasOwn(entry,"ventaId")){
+        check(identifier(entry.loteId) && identifier(entry.ventaId),field);
+        const key = `${entry.loteId}:${entry.ventaId}`;
+        check(!linkedSales.has(key),field);
+        linkedSales.add(key);
+      }
       const oldIncome = legacy && entry.currency===undefined && entry.ars===undefined && entry.usd===undefined;
       return financialRecord(oldIncome ? {...entry, currency:"ARS", ars:entry.amount, usd:null} : entry,field,legacy);
     });

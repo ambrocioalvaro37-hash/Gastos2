@@ -72,30 +72,87 @@ const GastosFinance = (() => {
     return { gananciaNetaArs: net, margenPct: net === null ? null : roundMoney((net / saleArs) * 100) };
   }
 
-  function normalizeRent(record) {
+  function normalizePurchase(record) {
+    const { costoArs, costoUsd, costoFrozen, costoNeedsReview, ...original } = record;
+    const buy = normalizeAmounts(original.costo, original.costoCurrency, costoArs, costoUsd, costoFrozen, costoNeedsReview);
+    const normalized = { ...original, costoArs: buy.ars, costoUsd: buy.usd, costoFrozen: buy.frozen };
+    if (buy.needsReview) normalized.costoNeedsReview = true;
+    return normalized;
+  }
+
+  function normalizeSale(record, cost, sold = true) {
     const {
-      costoArs, costoUsd, costoFrozen, costoNeedsReview,
       precioVentaArs, precioVentaUsd, precioVentaFrozen, precioVentaNeedsReview,
       gananciaNetaArs, margenPct, ...original
     } = record;
-    const buy = normalizeAmounts(original.costo, original.costoCurrency, costoArs, costoUsd, costoFrozen, costoNeedsReview);
-    const sold = original.estado === "vendido";
     const sell = sold
       ? normalizeAmounts(original.precioVenta, original.precioVentaCurrency, precioVentaArs, precioVentaUsd, precioVentaFrozen, precioVentaNeedsReview)
       : { ars: null, usd: null, frozen: null, needsReview: false };
     const normalized = {
       ...original,
-      costoArs: buy.ars,
-      costoUsd: buy.usd,
-      costoFrozen: buy.frozen,
       precioVentaArs: sell.ars,
       precioVentaUsd: sell.usd,
       precioVentaFrozen: sell.frozen,
-      ...profit(buy.ars, sell.ars, original.gastosLogisticos ?? 0)
+      ...profit(cost.costoArs, sell.ars, cost.gastosLogisticos ?? 0)
     };
-    if (buy.needsReview) normalized.costoNeedsReview = true;
     if (sell.needsReview) normalized.precioVentaNeedsReview = true;
     return normalized;
+  }
+
+  function normalizeRent(record) {
+    const purchase = normalizePurchase(record);
+    return normalizeSale(purchase, purchase, record.estado === "vendido");
+  }
+
+  function checkQuantity(quantity) {
+    if (!Number.isSafeInteger(quantity) || quantity < 1) throw new Error("La cantidad debe ser un entero positivo.");
+  }
+
+  function lotShare(lot, cantidad, offset = 0) {
+    checkQuantity(lot.cantidad);
+    checkQuantity(cantidad);
+    if (!Number.isSafeInteger(offset) || offset < 0 || cantidad > lot.cantidad - offset) {
+      throw new Error("No hay suficientes unidades en stock.");
+    }
+    const units = BigInt(lot.cantidad);
+    // Subtract rounded cumulative costs so the final sale uses every remaining cent.
+    function share(value) {
+      if (!Number.isFinite(value)) return null;
+      const cents = minorUnits(value);
+      const half = cents < 0n ? -(units / 2n) : units / 2n;
+      const through = count => (cents * BigInt(count) + half) / units;
+      return fromMinorUnits(through(offset + cantidad) - through(offset));
+    }
+    return {
+      costo: share(lot.costo), costoArs: share(lot.costoArs), costoUsd: share(lot.costoUsd),
+      gastosLogisticos: share(lot.gastosLogisticos ?? 0)
+    };
+  }
+
+  function normalizeLot(record) {
+    const {
+      cantidad = 1, estado, ventas, fechaVenta, precioVenta, precioVentaCurrency,
+      precioVentaArs, precioVentaUsd, precioVentaFrozen, precioVentaNeedsReview,
+      gananciaNetaArs, margenPct, ...purchase
+    } = record;
+    checkQuantity(cantidad);
+    const lot = normalizePurchase({ ...purchase, cantidad });
+    let sales = ventas;
+    if (sales === undefined) {
+      sales = estado === "vendido" ? [{
+        id: lot.id, cantidad: 1, fechaVenta, precioVenta, precioVentaCurrency,
+        precioVentaArs, precioVentaUsd, precioVentaFrozen, precioVentaNeedsReview
+      }] : [];
+    }
+    if (!Array.isArray(sales)) throw new Error("Las ventas del lote no son válidas.");
+    let sold = 0;
+    lot.ventas = sales.map(sale => {
+      const parte = lotShare(lot, sale.cantidad, sold);
+      sold += sale.cantidad;
+      return normalizeSale({ ...sale, parte }, parte);
+    });
+    lot.estado = sold === cantidad ? "vendido" : "inventario";
+    return lot;
   }
 
   function totalsByCurrency(extra = {}) {
@@ -228,7 +285,7 @@ const GastosFinance = (() => {
   }
 
   return Object.freeze({
-    convert, normalizeExpense, normalizeIncome, normalizeRent, profit, monthly,
+    convert, normalizeExpense, normalizeIncome, normalizeRent, normalizeLot, lotShare, profit, monthly,
     balanceOnDate, availableMoney, accumulated, historicalBlueQuote
   });
 })();
