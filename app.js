@@ -14,7 +14,7 @@ let historicalBlueRows=[], historicalBlueRequest=null, historicalBlueRetryAt=0;
 const historicalBlueQuotes=new Map();
 let eventos=[], ingresos=[], fechasImp=[], rentabilidad=[];
 let snapshot=null, editingExpense=null, editingIncome=null, editingEvent=null, editingDate=null, sellingItem=null;
-let conversionDraft=null, backupDraft=null, availableDraft=null, quantityDraft=null;
+let conversionDraft=null, backupDraft=null, availableDraft=null, quantityDraft=null, saleSource=null;
 let calCurrent=new Date(); calCurrent.setDate(1);
 let calSelectedISO=todayISO();
 let historyDayISO=null;
@@ -157,7 +157,11 @@ async function init(){
   $("rentQuantityDialog").onclose=()=>{quantityDraft=null;};
   $("btnVentaAdjust").onclick=()=>adjustQuantity(sellingItem);
   $("rentVentaPanel").oninput=previewSale;
-  $("rentVentaPanel").onclose=()=>{sellingItem=null;};
+  $("rentVentaPanel").onclose=()=>{
+    if($("rentVentaPanel").open) return;
+    sellingItem=null;
+    saleSource=null;
+  };
   $("btnConfirmVenta").onclick=onConfirmVenta;
   $("btnCancelVenta").onclick=()=>$("rentVentaPanel").close();
 
@@ -186,6 +190,8 @@ async function init(){
   showView("add");
   addSwipeNavigation();
   document.body.dataset.storage="ready";
+  openSaleLink();
+  window.addEventListener("hashchange",openSaleLink);
   GastosStorage.subscribe(syncStorage);
   window.addEventListener("focus",syncStorage);
   document.addEventListener("visibilitychange",()=>{if(!document.hidden) syncStorage();});
@@ -1640,17 +1646,39 @@ async function saveQuantity(event){
   }
 }
 
-function startVenta(lot){
+function openSaleLink(){
+  const prefix="#venta?";
+  if(!location.hash.startsWith(prefix)) return;
+  const params=new URLSearchParams(location.hash.slice(prefix.length));
+  history.replaceState(history.state,"",location.pathname+location.search);
+  if(document.querySelector("dialog[open]")) return;
+  showView("rentabilidad");
+  window.scrollTo(0,0);
+  try{
+    const draft=GastosFinance.saleDraft(Object.fromEntries(params),rentabilidad,ingresos);
+    startVenta(draft.lot,draft);
+  }catch(error){
+    $("rentDraftStatus").textContent=error.message+" No se guardó ningún cambio.";
+    $("rentDraftStatus").hidden=false;
+  }
+}
+function startVenta(lot,draft=null){
   if(!stock(lot)) return;
   sellingItem=lot;
+  saleSource=draft?.original??null;
+  $("rentDraftStatus").hidden=true;
+  $("rentDraftNotice").hidden=!draft;
+  $("rentDraftNotice").textContent=saleSource&&saleSource.cantidad!==lot.cantidad
+    ?`Al confirmar, la cantidad comprada pasará de ${saleSource.cantidad} a ${lot.cantidad} y se descontará la venta.`
+    :"Revisá los datos del enlace antes de confirmar la venta.";
   $("rentVentaNombre").textContent=lot.nombre;
-  $("btnVentaAdjust").hidden=!!lot.ventas.length;
-  setChoiceValue("rentFechaVenta",todayISO());
+  $("btnVentaAdjust").hidden=!!draft||!!lot.ventas.length;
+  setChoiceValue("rentFechaVenta",draft?.date??todayISO());
   setChoiceValue("rentVentaCurrency","ARS");
   $("rentVentaCantidad").value="1";
-  $("rentPrecioVenta").value="";
-  $("rentVentaDesc").value="";
-  $("rentVentaIngreso").checked=false;
+  $("rentPrecioVenta").value=draft?.price??"";
+  $("rentVentaDesc").value=draft?.description??"";
+  $("rentVentaIngreso").checked=draft?.addIncome??false;
   previewSale();
   $("rentVentaPanel").showModal();
 }
@@ -1702,11 +1730,11 @@ function previewSale(){
     <div>Ganancia <span class="${financialClass(gain)}">${pending?"Falta cotización":formatAmount("ARS",gain)}</span></div>`;
 }
 async function onConfirmVenta(){
-  const previous=sellingItem;
-  if(!previous) return;
+  const lot=sellingItem, previous=saleSource??lot;
+  if(!lot) return;
   const sale={...saleFields(),id:crypto.randomUUID()};
   const status=$("rentVentaStatus");
-  if(!validQuantity(sale.cantidad)||sale.cantidad>stock(previous)){
+  if(!validQuantity(sale.cantidad)||sale.cantidad>stock(lot)){
     status.textContent="Revisá la cantidad y el stock disponible.";
     return;
   }
@@ -1723,7 +1751,7 @@ async function onConfirmVenta(){
   if(duplicate&&
     !confirm("Ya hay un ingreso del mismo monto y fecha. ¿Querés registrar otro ingreso por esta venta?")) return;
   const saved=await commit(data=>{
-    changeLot(data,previous,{ventas:[...previous.ventas,sale]});
+    changeLot(data,previous,{cantidad:lot.cantidad,ventas:[...previous.ventas,sale]});
     if(addIncome){
       if(!duplicate&&data.ingresos.some(i=>matchesIncome(sale,i))){
         throw new Error("Se registró un ingreso del mismo monto y fecha en otra pestaña. Revisalo antes de confirmar.");

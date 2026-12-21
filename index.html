@@ -949,6 +949,7 @@ body[data-storage="loading"] main{ visibility:hidden; }
 
   <section class="card" id="viewRentabilidad" style="margin-top:12px;display:none;">
     <h2>📦 Rentabilidad</h2>
+    <p class="muted pendingConversion" id="rentDraftStatus" role="status" hidden></p>
 
     <div class="rentStats">
       <div>Disponibles<strong id="rentTotalInventario">0</strong></div>
@@ -1054,6 +1055,7 @@ body[data-storage="loading"] main{ visibility:hidden; }
 <dialog class="card rentDialog" id="rentVentaPanel" aria-labelledby="rentVentaTitle">
   <h2 id="rentVentaTitle">Registrar venta</h2>
   <strong id="rentVentaNombre"></strong>
+  <div class="muted pendingConversion" id="rentDraftNotice" hidden></div>
   <div class="rentStockRow">
     <span class="muted" id="rentVentaStock"></span>
     <button class="ghost" id="btnVentaAdjust" type="button">Ajustar cantidad</button>
@@ -1117,4 +1119,4 @@ body[data-storage="loading"] main{ visibility:hidden; }
   </div>
 </dialog>
 
-<script src="finance.js?v=14"></script><script src="storage.js?v=14"></script><script src="app.js?v=14"></script></body></html>
+<script src="finance.js?v=15"></script><script src="storage.js?v=15"></script><script src="app.js?v=15"></script></body></html>

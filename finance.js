@@ -155,6 +155,37 @@ const GastosFinance = (() => {
     return lot;
   }
 
+  // A link can prepare the first sale of a matching ARS lot, never modify it.
+  function saleDraft(params, lots, incomes) {
+    const { producto, compra, fecha, descripcion } = params;
+    const quantity = Number(params.cantidad);
+    const price = Number(params.precio);
+    const money = value => /^\d+(?:\.\d{1,2})?$/.test(value) && Number.isSafeInteger(Math.round(Number(value) * 100));
+    if (!producto?.trim() || !descripcion?.trim() || descripcion.length > 200 ||
+        !isCivilDate(compra) || !isCivilDate(fecha) || fecha < compra ||
+        !/^\d+$/.test(params.cantidad) || !money(params.costo) || !money(params.logistica) ||
+        !money(params.precio) || price <= 0) {
+      throw new Error("Revisá los datos del enlace de venta.");
+    }
+    checkQuantity(quantity);
+    const name = value => value.trim().replace(/\s+/g, " ").toLowerCase();
+    const matches = lots.filter(lot => name(lot.nombre) === name(producto) &&
+      lot.fechaCompra === compra && lot.costoCurrency === "ARS" &&
+      lot.costo === Number(params.costo) && (lot.gastosLogisticos ?? 0) === Number(params.logistica));
+    if (!matches.length) throw new Error("No encontré la compra. Abrí el enlace en el navegador donde guardaste el lote.");
+    if (matches.length > 1) throw new Error("Hay varios lotes iguales. Elegí el correcto en Inventario.");
+    const original = matches[0];
+    if (original.ventas.length) throw new Error("El lote ya tiene ventas. Revisá la sección Vendidos para evitar duplicados.");
+    if (original.cantidad !== 1 && original.cantidad !== quantity) {
+      throw new Error("La cantidad del lote difiere de la del enlace. Revisá tu inventario.");
+    }
+    return {
+      original, lot: normalizeLot({ ...original, cantidad: quantity }),
+      date: fecha, price, description: descripcion.trim(),
+      addIncome: !incomes.some(i => i.currency === "ARS" && i.date === fecha && i.amount === price)
+    };
+  }
+
   function totalsByCurrency(extra = {}) {
     return Object.fromEntries(currencies.map(currency => [currency, { income: 0, expenses: 0, balance: 0, ...extra }]));
   }
@@ -285,7 +316,7 @@ const GastosFinance = (() => {
   }
 
   return Object.freeze({
-    convert, normalizeExpense, normalizeIncome, normalizeRent, normalizeLot, lotShare, profit, monthly,
+    convert, normalizeExpense, normalizeIncome, normalizeRent, normalizeLot, lotShare, saleDraft, profit, monthly,
     balanceOnDate, availableMoney, accumulated, historicalBlueQuote
   });
 })();
