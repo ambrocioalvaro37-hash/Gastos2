@@ -21,7 +21,79 @@ let historyDayISO=null;
 let currentView="add";
 let expenseFormRevision=0, expenseSavedTimer, recentExpenseId=null, monthFlashTimer;
 
+function initTheme(){
+  const palette=[
+    ["menta","Menta","#87f1d4"],["lima","Lima","#b5f43a"],
+    ["esmeralda","Esmeralda","#46e3b1"],["cian","Cian","#55e6f3"],
+    ["azul","Azul","#87b5ff"],["violeta","Violeta","#b198ff"],
+    ["lila","Lila","#d2acff"],["rosa","Rosa","#ff92c5"],
+    ["rojo","Rojo","#ff8589"],["naranja","Naranja","#ff9e60"],
+    ["ambar","Ámbar","#ffc95d"],["hueso","Hueso","#f5f1e7"]
+  ];
+  const root=document.documentElement;
+  const options=[];
+  function applyTheme([theme,,color]){
+    root.dataset.theme=theme;
+    root.style.setProperty("--accent",color);
+    document.querySelector('meta[name="theme-color"]').content=getComputedStyle(root).getPropertyValue("--bg").trim();
+    options.forEach(button=>button.setAttribute("aria-pressed",button.dataset.themeChoice===theme));
+  }
+  document.querySelectorAll(".themeChoice").forEach(group=>{
+    for(const entry of palette){
+      const [theme,label,color]=entry;
+      const button=document.createElement("button");
+      button.type="button";
+      button.dataset.themeChoice=theme;
+      button.style.setProperty("--swatch",color);
+      button.textContent=label;
+      button.onclick=()=>{
+        applyTheme(entry);
+        try{ localStorage.setItem("gastos2_theme",theme); }catch{}
+      };
+      group.append(button);
+      options.push(button);
+    }
+  });
+  let saved;
+  try{ saved=localStorage.getItem("gastos2_theme"); }catch{}
+  applyTheme(palette.find(([theme])=>theme===saved)||palette[0]);
+}
+
+function initNavigation(){
+  const menu=$("sidebar");
+  document.querySelectorAll("button[data-view]").forEach(button=>{
+    button.onclick=()=>showView(button.dataset.view);
+  });
+  $("btnMenuToggle").onclick=()=>menu.showModal();
+  $("btnCloseMenu").onclick=()=>menu.close();
+  menu.onclick=event=>{
+    if(event.target!==menu) return;
+    const rect=menu.getBoundingClientRect();
+    if(event.clientX<rect.left||event.clientX>rect.right||event.clientY<rect.top||event.clientY>rect.bottom) menu.close();
+  };
+
+  for(const button of [$("btnBell"),$("btnUserMenu")]){
+    const panel=$(button.getAttribute("aria-controls"));
+    function setOpen(open){
+      if(open&&panel.id==="bellDropdown") renderBellDropdown();
+      button.setAttribute("aria-expanded",open);
+      panel.classList.toggle("open",open);
+    }
+    button.onclick=()=>setOpen(!panel.classList.contains("open"));
+    document.addEventListener("click",event=>{
+      if(!button.parentElement.contains(event.target)) setOpen(false);
+    });
+    document.addEventListener("keydown",event=>{
+      if(event.key==="Escape"&&panel.classList.contains("open")&&!document.querySelector("dialog[open]")){
+        setOpen(false);
+        button.focus();
+      }
+    });
+  }
+}
+
 async function init(){
+  initTheme();
   $("btnLegacyBackup").onclick=exportLegacyBackup;
   try{
     applySnapshot(await GastosStorage.open());
@@ -29,43 +101,9 @@ async function init(){
     showStorageNotice(`No se pudo abrir el almacenamiento. ${error.message}`,true);
     return;
   }
-  // Tabs
-  $("tabAdd").onclick=()=>showView("add");
-  $("tabList").onclick=()=>showView("list");
-  $("tabMonth").onclick=()=>showView("month");
-  $("tabEvents").onclick=()=>showView("events");
-  $("tabIngresos").onclick=()=>showView("ingresos");
-  $("tabRentabilidad").onclick=()=>showView("rentabilidad");
-
-  // Sidebar (mobile drawer)
-  $("btnMenuToggle").onclick=()=>{
-    const open=$("sidebar").classList.contains("open");
-    if(open){$("sidebar").classList.remove("open");$("sidebarBackdrop").classList.remove("show");}
-    else{$("sidebar").classList.add("open");$("sidebarBackdrop").classList.add("show");}
-  };
-  $("sidebarBackdrop").onclick=()=>{$("sidebar").classList.remove("open");$("sidebarBackdrop").classList.remove("show");};
-
-  // Campanita (fechas próximas)
-  $("btnBell").onclick=(e)=>{
-    e.stopPropagation();
-    $("userDropdown").classList.remove("open");
-    const dd=$("bellDropdown");
-    if(dd.classList.contains("open")){dd.classList.remove("open");return;}
-    renderBellDropdown();
-    dd.classList.add("open");
-  };
-
-  // Usuario (backup)
-  $("btnUserMenu").onclick=(e)=>{
-    e.stopPropagation();
-    $("bellDropdown").classList.remove("open");
-    $("userDropdown").classList.toggle("open");
-  };
-
-  document.addEventListener("click",(e)=>{
-    if(!e.target.closest("#bellWrap")) $("bellDropdown").classList.remove("open");
-    if(!e.target.closest(".userMenuWrap")) $("userDropdown").classList.remove("open");
-    const conversion=e.target.closest("button[data-conversion]");
+  initNavigation();
+  document.addEventListener("click",event=>{
+    const conversion=event.target.closest("button[data-conversion]");
     if(conversion) openConversion(conversion.dataset.conversion,conversion.dataset.record,conversion.dataset.sale);
   });
 
@@ -319,6 +357,8 @@ async function checkLegacyStorage(){
 }
 
 function showView(which){
+  if($("sidebar").open) $("sidebar").close();
+  if(which!==currentView) window.scrollTo(0,0);
   currentView = which;
   document.body.setAttribute("data-view", which);
   const top=document.getElementById("topPanels");
@@ -330,22 +370,22 @@ function showView(which){
   $("viewEvents").style.display=(which==="events")?"block":"none";
   $("viewIngresos").style.display=(which==="ingresos")?"block":"none";
   $("viewRentabilidad").style.display=(which==="rentabilidad")?"block":"none";
-  ["tabAdd","tabList","tabMonth","tabEvents","tabIngresos","tabRentabilidad"].forEach(id => $(id).classList.remove("active"));
-  if (which === "add") $("tabAdd").classList.add("active");
-  if (which === "list") {$("tabList").classList.add("active");highlightRecentExpense();}
-  if (which === "month") $("tabMonth").classList.add("active");
-  if (which === "events") $("tabEvents").classList.add("active");
-  if (which === "ingresos") {$("tabIngresos").classList.add("active");renderIncomeBalances();renderBalance();}
-  if (which === "rentabilidad") {$("tabRentabilidad").classList.add("active");renderRentabilidad();}
-  $("sidebar").classList.remove("open");
-  $("sidebarBackdrop").classList.remove("show");
+  document.querySelectorAll("button[data-view]").forEach(button=>{
+    if(button.dataset.view===which) button.setAttribute("aria-current","page");
+    else button.removeAttribute("aria-current");
+  });
+  $("btnMenuToggle").classList.toggle("active",which==="month"||which==="events");
+  if(which==="list") highlightRecentExpense();
+  if(which==="ingresos"){renderIncomeBalances();renderBalance();}
+  if(which==="rentabilidad") renderRentabilidad();
 }
 
 // Rates
 async function refreshRates(){
   const button=$("btnRefreshRates");
   button.disabled=true;
-  $("blueStatus").textContent="Estado: consultando…";
+  $("blueStatus").classList.remove("online");
+  $("blueStatus").textContent="Consultando…";
   try{
     const res=await fetch(BLUE_URL,{cache:"no-store",signal:AbortSignal.timeout(10000)});
     if(!res.ok) throw new Error("HTTP "+res.status);
@@ -372,11 +412,23 @@ function rateDateLabel(value){
   if(/^\d{4}-\d{2}-\d{2}$/.test(value)&&Number.isFinite(date.getTime())) return date.toLocaleDateString("es-AR");
   return Number.isFinite(date.getTime())?date.toLocaleString("es-AR"):"";
 }
+function renderBluePrice(id,value){
+  const price=$(id);
+  if(!value){ price.textContent="—"; return; }
+  const [pesos,centavos]=fmtARS(value).split(",");
+  price.textContent=pesos;
+  if(centavos){
+    const fraction=document.createElement("small");
+    fraction.textContent=","+centavos;
+    price.append(fraction);
+  }
+}
 function renderRates(){
   const compra=rateValue(rates?.compra), venta=rateValue(rates?.venta);
-  $("blueCompra").textContent=compra?fmtARS(compra):"—";
-  $("blueVenta").textContent=venta?fmtARS(venta):"—";
+  renderBluePrice("blueCompra",compra);
+  renderBluePrice("blueVenta",venta);
   $("blueUpdated").textContent=rateDateLabel(rates?.fechaActualizacion)||rateDateLabel(rates?.fetchedAt)||"—";
+  $("blueStatus").classList.toggle("online",ratesOnline);
   $("blueStatus").textContent=ratesOnline?"En línea":compra||venta?"Última cotización guardada":"Sin cotización disponible";
 }
 
@@ -431,7 +483,7 @@ function datedExpenseQuote(date,type){
 }
 
 // Settings
-function updateAlwaysVentaBtn(){ $("btnToggleAlwaysVenta").textContent=settings.alwaysVentaDefault?"✅ Siempre VENTA por defecto":"⬜ Siempre VENTA por defecto"; }
+function updateAlwaysVentaBtn(){ $("btnToggleAlwaysVenta").setAttribute("aria-pressed",!!settings.alwaysVentaDefault); }
 function applyDefaultRateType(){ setChoiceValue("rateType",settings.alwaysVentaDefault?"venta":settings.defaultRateType); }
 
 // Selectores
@@ -1285,7 +1337,7 @@ function renderMonth(){
 
   // Gráfico de torta por categoría
   const totalCatUsd=rank.reduce((s,[,v])=>s+v,0);
-  const chartColors=['#7DD3FC','#A78BFA','#2DD4BF','#60A5FA','#E0E7FF','#818CF8','#22D3EE','#C4B5FD','#3B82F6','#94A3B8'];
+  const chartColors=['#87F1D4','#BEA3FF','#FFC36C','#FFA7BA','#8AC5FF','#D0F785','#9287FF','#54D3B5','#F09554','#C1C4D8'];
   const svgEl=$("catChart"), legendEl=$("catChartLegend");
   $("catChartEmpty").textContent=list.length?"Todavía no hay montos en USD para graficar.":"No hay datos para ese mes.";
   $("catChartEmpty").style.display=rank.length?"none":"";
@@ -1948,7 +2000,7 @@ function renderBellDropdown(){
     return;
   }
   const hoy=new Date(todayISO()+"T00:00:00");
-  cont.innerHTML=`<div style="font-weight:800;margin-bottom:10px;">⭐ Próximas fechas</div>`+proximas.map(f=>{
+  cont.innerHTML=`<div style="font-weight:800;margin-bottom:10px;">Próximas fechas</div>`+proximas.map(f=>{
     const fd=new Date(f.date+"T00:00:00");
     const dias=Math.round((fd-hoy)/86400000);
     const cuando=dias===0?"hoy":dias===1?"mañana":`en ${dias} días`;
@@ -2115,7 +2167,7 @@ if("serviceWorker" in navigator){
 }
 
 function addSwipeNavigation(){
-  // Swipe izquierda/derecha para cambiar entre Agregar -> Historial -> Mes
+  // El orden coincide con la barra inferior y las dos secciones de Más.
   // Evita dispararse cuando estás escribiendo en inputs o haciendo scroll vertical.
   let startX=0, startY=0, startT=0, moved=false;
   const THRESH_X = 60;     // px mínimos horizontal
@@ -2145,7 +2197,7 @@ function addSwipeNavigation(){
     // Los diálogos y los selectores manejan sus propios gestos.
     const target = e.target;
     if(document.querySelector("dialog[open]")||isFormEl(target)||
-      target?.closest?.("input, textarea, select, .actions, .datePickerTrigger, .timePickerTrigger, .segmentedChoice, .methodPickerTrigger")) return;
+      target?.closest?.("input, textarea, select, button, header, .dock, .actions, .datePickerTrigger, .timePickerTrigger, .segmentedChoice, .methodPickerTrigger")) return;
 
     const dt = Date.now() - startT;
     if(dt > MAX_TIME) return;
@@ -2161,7 +2213,7 @@ function addSwipeNavigation(){
     if(Math.abs(dx) < Math.abs(dy) * THRESH_RATIO) return; // era más vertical
 
     // mapping
-    const order = ["add","list","month","events","ingresos"];
+    const order = ["add","list","ingresos","rentabilidad","month","events"];
     let idx = order.indexOf(currentView);
     if(idx === -1) idx = 0;
 
