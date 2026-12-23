@@ -14,6 +14,10 @@
   };
   const sections = Object.keys(legacyKeys);
   const updateSignal = "gastos2_revision";
+  const photoLimit = 6;
+  const photoMaxSide = 1280;
+  const photoMaxBytes = 300 * 1024;
+  const photoPrefix = "data:image/jpeg;base64,";
   const listeners = new Set();
   let databasePromise, readyPromise, channel;
 
@@ -137,6 +141,75 @@
     return Number.isSafeInteger(value) && value>0;
   }
 
+  // El respaldo lleva JPEG incrustados. Nunca se descarga una URL de la copia.
+  function checkPhotoUrl(url,field){
+    check(text(url) && url.startsWith(photoPrefix)
+      && url.length<=photoPrefix.length+4*Math.ceil(photoMaxBytes/3),field);
+    const encoded = url.slice(photoPrefix.length);
+    let bytes;
+    try{ bytes = atob(encoded); }catch{ invalid(field); }
+    check(btoa(bytes)===encoded,field);
+    checkJpeg(bytes,field);
+  }
+
+  function checkJpeg(bytes,field){
+    check(bytes.length<=photoMaxBytes && bytes.startsWith("\xff\xd8") && bytes.endsWith("\xff\xd9"),field);
+    // Leemos las dimensiones del primer cuadro antes de que el navegador lo decodifique.
+    const word = i => bytes.charCodeAt(i)*256 + bytes.charCodeAt(i+1);
+    let frame = false;
+    for(let i=2;i+4<bytes.length;){
+      check(bytes.charCodeAt(i)===255,field);
+      const marker = bytes.charCodeAt(i+1);
+      const length = word(i+2);
+      check(length>=2 && i+2+length<=bytes.length-2,field);
+      if(marker===0xc0 || marker===0xc1 || marker===0xc2){
+        const height = word(i+5), width = word(i+7);
+        check(length>=11 && width>0 && width<=photoMaxSide && height>0 && height<=photoMaxSide,field);
+        frame = true;
+      }
+      if(marker===0xda && frame && i+2+length<bytes.length-2) return;
+      i += 2+length;
+    }
+    invalid(field);
+  }
+
+  function localPhoto(url){
+    const bytes = atob(url.slice(photoPrefix.length));
+    const buffer = new Uint8Array(bytes.length);
+    for(let i=0;i<bytes.length;i++) buffer[i] = bytes.charCodeAt(i);
+    return {id:crypto.randomUUID(),blob:new Blob([buffer],{type:"image/jpeg"})};
+  }
+
+  async function exportPhoto(photo,field){
+    if(text(photo)){
+      checkPhotoUrl(photo,field);
+      return photo;
+    }
+    check(photo?.blob instanceof Blob && photo.blob.type==="image/jpeg" && photo.blob.size<=photoMaxBytes,field);
+    const bytes = new Uint8Array(await photo.blob.arrayBuffer());
+    let binary = "";
+    for(let i=0;i<bytes.length;i+=8192) binary += String.fromCharCode(...bytes.subarray(i,i+8192));
+    checkJpeg(binary,field);
+    return photoPrefix+btoa(binary);
+  }
+
+  async function exportPhotos(backup){
+    if(!backup.rentabilidad) return backup;
+    const rentabilidad = [];
+    for(const lot of backup.rentabilidad){
+      if(!Object.hasOwn(lot,"fotos")){
+        rentabilidad.push(lot);
+        continue;
+      }
+      const field = "fotos del producto";
+      check(Array.isArray(lot.fotos) && lot.fotos.length<=photoLimit,field);
+      const fotos = [];
+      for(const photo of lot.fotos) fotos.push(await exportPhoto(photo,field));
+      rentabilidad.push({...lot,fotos});
+    }
+    return {...backup,rentabilidad};
+  }
+
   function sale(value,field,legacy,required){
     if(required){
       check(date(value.fechaVenta) && positive(value.precioVenta) && currency(value.precioVentaCurrency),field);
@@ -152,6 +225,10 @@
 
   function rental(value,field,legacy){
     check(nonempty(value.nombre) && date(value.fechaCompra) && positive(value.costo) && currency(value.costoCurrency),field);
+    if(Object.hasOwn(value,"fotos")){
+      check(Array.isArray(value.fotos) && value.fotos.length<=photoLimit,`${field}, fotos`);
+      for(const photo of value.fotos) checkPhotoUrl(photo,`${field}, fotos`);
+    }
     // Older versions allowed a negative logistics adjustment. Preserve it on restore.
     check(optional(value.gastosLogisticos,Number.isFinite)
       && optional(value.costoArs,amount) && optional(value.costoUsd,amount),field);
@@ -323,6 +400,11 @@
 
   function pickData(backup){
     const data=Object.fromEntries(sections.map(section => [section,backup[section]]));
+    if(data.rentabilidad){
+      data.rentabilidad = data.rentabilidad.map(lot => lot.fotos
+        ? {...lot,fotos:lot.fotos.map(localPhoto)}
+        : lot);
+    }
     if(Object.hasOwn(backup,"availableMoney")) data.availableMoney=backup.availableMoney;
     return withAvailableMoney(data);
   }
@@ -461,6 +543,7 @@
   }
 
   globalThis.GastosStorage = {
+    photoLimit,photoMaxSide,photoMaxBytes,exportPhotos,
     open:read,read,update,updateRates,parseBackup,restore,undo,previous,subscribe,legacyBackup,legacyChanged,legacyRaw:rawLegacy
   };
 })();

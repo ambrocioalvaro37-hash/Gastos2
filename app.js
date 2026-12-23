@@ -15,6 +15,7 @@ const historicalBlueQuotes=new Map();
 let eventos=[], ingresos=[], fechasImp=[], rentabilidad=[];
 let snapshot=null, editingExpense=null, editingIncome=null, editingEvent=null, editingDate=null, sellingItem=null;
 let conversionDraft=null, backupDraft=null, availableDraft=null, quantityDraft=null, saleSource=null;
+let newProductPhotos, editProductPhotos, photoDraft=null, salePhotos=null;
 let calCurrent=new Date(); calCurrent.setDate(1);
 let calSelectedISO=todayISO();
 let historyDayISO=null;
@@ -187,6 +188,16 @@ async function init(){
   $("btnSaveFechaImp").onclick=onSaveFechaImp;
   $("btnCancelFechaImp").onclick=()=>resetImportantDate(true);
   $("btnSaveRent").onclick=onSaveRent;
+  newProductPhotos=GastosPhotos.createEditor($("rentPhotos"),$("btnSaveRent"));
+  editProductPhotos=GastosPhotos.createEditor($("editPhotos"),$("btnSavePhotos"));
+  $("btnSavePhotos").onclick=saveProductPhotos;
+  $("btnCancelPhotos").onclick=()=>$("photoDialog").close();
+  $("photoDialog").oncancel=event=>{if($("btnCancelPhotos").disabled) event.preventDefault();};
+  $("photoDialog").onclose=()=>{
+    if($("photoDialog").open) return;
+    photoDraft=null;
+    editProductPhotos.reset();
+  };
   $("rentNew").open=!rentabilidad.length;
   $("rentNew").oninput=previewPurchase;
   $("rentQuantityInput").oninput=previewQuantity;
@@ -199,6 +210,8 @@ async function init(){
     if($("rentVentaPanel").open) return;
     sellingItem=null;
     saleSource=null;
+    salePhotos=null;
+    clearSalePhotos();
   };
   $("btnConfirmVenta").onclick=onConfirmVenta;
   $("btnCancelVenta").onclick=()=>$("rentVentaPanel").close();
@@ -316,7 +329,9 @@ async function commit(change,controlId,statusId){
     acceptSnapshot(await GastosStorage.update(change));
     return true;
   }catch(error){
-    const message=error.message||"No se pudo guardar el cambio.";
+    const message=error.name==="QuotaExceededError"
+      ?"No queda espacio en el dispositivo. Liberá espacio o quitá fotos y volvé a intentar."
+      :error.message||"No se pudo guardar el cambio.";
     if(statusId) $(statusId).textContent=message;
     else showToast(message,"error");
     return false;
@@ -1626,6 +1641,56 @@ function changeLot(data,previous,changes){
   const next=GastosFinance.normalizeLot({...previous,...changes});
   changeRecord(data,"rentabilidad",previous,next);
 }
+
+function openProductPhotos(lot,fromSale=false){
+  photoDraft={lot,fromSale};
+  $("photoName").textContent=lot.nombre;
+  $("photoHint").textContent=fromSale
+    ?"Al confirmar la venta, se actualizarán las fotos de todo el lote."
+    :"Estas fotos se muestran en el inventario y en todas las ventas de este lote.";
+  $("photoStatus").textContent="";
+  $("btnSavePhotos").textContent=fromSale?"Listo":"Guardar fotos";
+  editProductPhotos.reset(fromSale ? (salePhotos??lot.fotos) : lot.fotos);
+  $("photoDialog").showModal();
+}
+
+async function saveProductPhotos(){
+  if(!photoDraft||$("btnSavePhotos").disabled) return;
+  const {lot,fromSale}=photoDraft;
+  const fotos=editProductPhotos.photos;
+  const original=lot.fotos??[];
+  const unchanged=fotos.length===original.length&&fotos.every((photo,i)=>photo.id===original[i].id);
+  if(fromSale){
+    salePhotos=unchanged?null:fotos;
+    showSalePhotos();
+    $("photoDialog").close();
+    return;
+  }
+  if(unchanged){
+    $("photoDialog").close();
+    return;
+  }
+  editProductPhotos.locked=true;
+  $("btnCancelPhotos").disabled=true;
+  const saved=await commit(data=>changeLot(data,lot,{fotos}),"btnSavePhotos","photoStatus");
+  $("btnCancelPhotos").disabled=false;
+  editProductPhotos.locked=false;
+  if(saved){
+    $("photoDialog").close();
+    showToast("Fotos actualizadas");
+  }
+}
+
+function clearSalePhotos(){
+  GastosPhotos.releaseImages($("rentVentaProduct"));
+  $("rentVentaProduct").querySelector("[data-photos]")?.remove();
+}
+
+function showSalePhotos(){
+  clearSalePhotos();
+  $("rentVentaProduct").append(GastosPhotos.photoButton(salePhotos??sellingItem.fotos,()=>openProductPhotos(sellingItem,true)));
+}
+
 function validQuantity(n){
   return Number.isSafeInteger(n)&&n>0;
 }
@@ -1664,6 +1729,7 @@ function previewPurchase(){
     :"El costo y la logística se reparten entre todas las unidades.";
 }
 async function onSaveRent(){
+  if($("btnSaveRent").disabled) return;
   const nombre=$("rentNombre").value.trim(), fechaCompra=$("rentFechaCompra").value||todayISO();
   const fields=purchaseFields();
   if(!nombre){showToast("Escribí el nombre del producto","error");return;}
@@ -1673,7 +1739,13 @@ async function onSaveRent(){
   const item=GastosFinance.normalizeLot({
     id:crypto.randomUUID(),nombre,fechaCompra,...fields,costoFrozen:availableQuote("venta"),ventas:[]
   });
-  if(await commit(data=>changeRecord(data,"rentabilidad",null,item),"btnSaveRent")){
+  const fotos=newProductPhotos.photos;
+  if(fotos.length) item.fotos=fotos;
+  newProductPhotos.locked=true;
+  const saved=await commit(data=>changeRecord(data,"rentabilidad",null,item),"btnSaveRent");
+  newProductPhotos.locked=false;
+  if(saved){
+    newProductPhotos.reset();
     $("rentNombre").value="";$("rentCosto").value="";$("rentGastos").value="";$("rentCantidad").value="1";
     previewPurchase();
     $("rentNew").open=false;
@@ -1739,6 +1811,8 @@ function startVenta(lot,draft=null){
     ?`Al confirmar, la cantidad comprada pasará de ${saleSource.cantidad} a ${lot.cantidad} y se descontará la venta.`
     :"Revisá los datos del enlace antes de confirmar la venta.";
   $("rentVentaNombre").textContent=lot.nombre;
+  salePhotos=null;
+  showSalePhotos();
   $("btnVentaAdjust").hidden=!!draft||!!lot.ventas.length;
   setChoiceValue("rentFechaVenta",draft?.date??todayISO());
   setChoiceValue("rentVentaCurrency","ARS");
@@ -1817,8 +1891,10 @@ async function onConfirmVenta(){
   const duplicate=addIncome&&ingresos.some(i=>matchesIncome(sale,i));
   if(duplicate&&
     !confirm("Ya hay un ingreso del mismo monto y fecha. ¿Querés registrar otro ingreso por esta venta?")) return;
+  const changes={cantidad:lot.cantidad,ventas:[...previous.ventas,sale]};
+  if(salePhotos) changes.fotos=salePhotos;
   const saved=await commit(data=>{
-    changeLot(data,previous,{cantidad:lot.cantidad,ventas:[...previous.ventas,sale]});
+    changeLot(data,previous,changes);
     if(addIncome){
       if(!duplicate&&data.ingresos.some(i=>matchesIncome(sale,i))){
         throw new Error("Se registró un ingreso del mismo monto y fecha en otra pestaña. Revisalo antes de confirmar.");
@@ -1865,8 +1941,11 @@ function renderStockItem(lot){
   const sold=soldUnits(lot), available=lot.cantidad-sold;
   const li=document.createElement("li");
   li.className="item";
-  li.innerHTML=`<strong>${escapeHtml(lot.nombre)}</strong>
-    <div class="rentStock">${available} de ${lot.cantidad} en stock · ${sold} ${sold===1?"vendido":"vendidos"}</div>
+  li.innerHTML=`<div class="productHeader">
+      <div><strong>${escapeHtml(lot.nombre)}</strong>
+        <div class="rentStock">${available} de ${lot.cantidad} en stock · ${sold} ${sold===1?"vendido":"vendidos"}</div>
+      </div>
+    </div>
     ${purchaseCosts(lot,sold)}
     <details><summary>Compra del ${rateDateLabel(lot.fechaCompra)}</summary>
       ${rentConversion(lot)}
@@ -1875,6 +1954,7 @@ function renderStockItem(lot){
       <button class="rent" data-vender>Vender</button>
       ${lot.ventas.length?"":'<button class="ghost" data-quantity>Ajustar cantidad</button><button class="ghost" data-delrent>Borrar</button>'}
     </div>`;
+  li.querySelector(".productHeader").append(GastosPhotos.photoButton(lot.fotos,()=>openProductPhotos(lot)));
   li.querySelector("details").open=lot.costoArs===null||lot.costoUsd===null;
   li.querySelector("[data-vender]").onclick=()=>startVenta(lot);
   if(!lot.ventas.length){
@@ -1888,8 +1968,11 @@ function renderSaleItem({lot,sale}){
   li.className="item";
   const gain=sale.gananciaNetaArs;
   const income=linkedIncome(ingresos,lot,sale);
-  li.innerHTML=`<strong>${escapeHtml(lot.nombre)} × ${sale.cantidad}</strong>
-    ${sale.descripcion?`<div>${escapeHtml(sale.descripcion)}</div>`:""}
+  li.innerHTML=`<div class="productHeader">
+      <div><strong>${escapeHtml(lot.nombre)} × ${sale.cantidad}</strong>
+        ${sale.descripcion?`<div>${escapeHtml(sale.descripcion)}</div>`:""}
+      </div>
+    </div>
     <div class="muted">${rateDateLabel(sale.fechaVenta)} · Venta ${formatAmount(sale.precioVentaCurrency,sale.precioVenta)}</div>
     <div class="muted">Costo ${formatAmount(lot.costoCurrency,sale.parte.costo)} + logística ${formatAmount("ARS",sale.parte.gastosLogisticos)}</div>
     ${gain===null?'<div class="muted pendingConversion">Ganancia y margen pendientes</div>'
@@ -1900,6 +1983,7 @@ function renderSaleItem({lot,sale}){
       <div class="muted">Venta · ${rateDateLabel(sale.fechaVenta)}</div>${rentConversion(lot,sale)}
     </details>
     <div class="actions"><button class="ghost" data-undo>Deshacer venta</button></div>`;
+  li.querySelector(".productHeader").append(GastosPhotos.photoButton(lot.fotos,()=>openProductPhotos(lot)));
   li.querySelector("details").open=gain===null;
   li.querySelector("[data-undo]").onclick=()=>volverInventario(lot,sale);
   return li;
@@ -1922,8 +2006,10 @@ function renderRentabilidad(){
   $("rentPending").hidden=!pending;
   $("rentPending").textContent=`${pending} ${pending===1?"venta pendiente":"ventas pendientes"} de cálculo de margen.`;
   $("rentInventarioEmpty").style.display=inventario.length?"none":"";
-  $("rentInventarioList").replaceChildren(...inventario.map(renderStockItem));
   $("rentVendidosEmpty").style.display=ventas.length?"none":"";
+  GastosPhotos.releaseImages($("rentInventarioList"));
+  GastosPhotos.releaseImages($("rentVendidosList"));
+  $("rentInventarioList").replaceChildren(...inventario.map(renderStockItem));
   $("rentVendidosList").replaceChildren(...ventas.map(renderSaleItem));
 }
 
@@ -2030,7 +2116,7 @@ function downloadBackup(data,label){
 }
 
 async function exportBackup(){
-  try{ downloadBackup(backupDocument(await GastosStorage.read()),""); }
+  try{ downloadBackup(await GastosStorage.exportPhotos(backupDocument(await GastosStorage.read())),""); }
   catch(error){ showToast(error.message,"error"); }
 }
 
@@ -2062,7 +2148,7 @@ async function previewPreviousBackup(){
     const current=await GastosStorage.read();
     if(base.revision!==current.revision) throw new Error("Los datos cambiaron. Volvé a abrir la copia previa.");
     if(!previous) throw new Error("No hay una copia previa.");
-    const backup=backupDocument(previous,previous.capturedAt);
+    const backup=await GastosStorage.exportPhotos(backupDocument(previous,previous.capturedAt));
     showBackupPreview(backup,current,current.canUndo?"undo":"previous");
   }catch(error){ showToast(error.message,"error"); }
 }
@@ -2078,6 +2164,12 @@ function showBackupPreview(backup,current,mode){
     return li;
   });
   const other=document.createElement("li");
+  const photos=backup.rentabilidad?.reduce((sum,lot)=>sum+(lot.fotos?.length||0),0);
+  if(photos){
+    const line=document.createElement("li");
+    line.textContent="Fotos de productos: "+photos;
+    lines.push(line);
+  }
   other.textContent="También se reemplazarán las preferencias y la cotización guardada.";
   const money=document.createElement("li");
   money.textContent=backup.availableMoney?.ARS||backup.availableMoney?.USD

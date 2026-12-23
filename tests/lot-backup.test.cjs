@@ -4,7 +4,7 @@ const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
 
-const sandbox = vm.createContext({ structuredClone, addEventListener() {} });
+const sandbox = vm.createContext({ structuredClone, Blob, atob, btoa, addEventListener() {} });
 vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "storage.js"), "utf8"), sandbox);
 const date = "2026-01-15";
 const product = {
@@ -96,4 +96,42 @@ test("each linked income specifies one unique pair without requiring a lot in v1
     assert.throws(() => parse([lot],[{...income,...change}]), /ingresos/);
   }
   assert.throws(() => parse([lot],[income,{...income,id:"second"}]), /ingresos/);
+});
+
+// JPEG de un canvas de 1 × 1.
+const jpeg = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODwwQFxQYGBcUFhYaHSUfGhsjHBYWICwgIyYnKSopGR8tMC0oMCUoKSj/2wBDAQcHBwoIChMKChMoGhYaKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCj/wAARCAABAAEDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAj/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFAEBAAAAAAAAAAAAAAAAAAAAAP/EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAMAwEAAhEDEQA/AJUAB//Z";
+const bytes = Buffer.from(jpeg.split(",")[1],"base64");
+
+test("a backup embeds JPEG photos without changing the local lot or duplicating them per sale", async () => {
+  const original = parse([lot],[income]);
+  const photo = {id:"a",blob:new Blob([bytes],{type:"image/jpeg"})};
+  original.rentabilidad[0].fotos = [photo];
+  const {exportPhotos,parseBackup} = sandbox.GastosStorage;
+  const exported = await exportPhotos(original);
+  assert.equal(original.rentabilidad[0].fotos[0],photo);
+  const restored = parseBackup(JSON.stringify(exported));
+  assert.deepEqual(restored.rentabilidad,[{...lot,fotos:[jpeg]}]);
+  assert.deepEqual(restored.ingresos,[income]);
+  assert.equal(JSON.stringify(await exportPhotos(restored)),JSON.stringify(restored));
+});
+
+test("legacy products and lots accept empty galleries and up to six photos", () => {
+  const fotos = Array(6).fill(jpeg);
+  for(const version of [1,2]){
+    const entries = [{...product,fotos:[]},{...lot,id:"partial",fotos}];
+    assert.deepEqual(parse(entries,[],version).rentabilidad,entries);
+  }
+});
+
+test("backup validation rejects external URLs, invalid JPEGs, excessive dimensions, sizes and counts", () => {
+  const wide = Buffer.from(bytes);
+  wide.writeUInt16BE(1281,wide.indexOf(Buffer.from([0xff,0xc0]))+7);
+  const prefix = "data:image/jpeg;base64,";
+  for(const fotos of [
+    null, jpeg, [null], [{}], ["https://example.org/x.jpg"], ["blob:test"], [jpeg+"!"],
+    ["data:image/svg+xml;base64,PHN2Zy8+"], [prefix+"bm90LWEtanBlZw=="], [jpeg.slice(0,-4)],
+    [prefix+wide.toString("base64")], [prefix+"A".repeat(409604)], Array(7).fill(jpeg)
+  ]){
+    assert.throws(() => parse([{...lot,fotos}]),/rentabilidad 1, fotos/);
+  }
 });
