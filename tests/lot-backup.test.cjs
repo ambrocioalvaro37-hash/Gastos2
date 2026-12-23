@@ -115,8 +115,9 @@ test("a backup embeds JPEG photos without changing the local lot or duplicating 
   assert.equal(JSON.stringify(await exportPhotos(restored)),JSON.stringify(restored));
 });
 
-test("legacy products and lots accept empty galleries and up to six photos", () => {
-  const fotos = Array(6).fill(jpeg);
+test("legacy products and lots accept empty galleries and up to twelve photos", () => {
+  assert.equal(sandbox.GastosStorage.photoLimit,12);
+  const fotos = Array(12).fill(jpeg);
   for(const version of [1,2]){
     const entries = [{...product,fotos:[]},{...lot,id:"partial",fotos}];
     assert.deepEqual(parse(entries,[],version).rentabilidad,entries);
@@ -130,8 +131,46 @@ test("backup validation rejects external URLs, invalid JPEGs, excessive dimensio
   for(const fotos of [
     null, jpeg, [null], [{}], ["https://example.org/x.jpg"], ["blob:test"], [jpeg+"!"],
     ["data:image/svg+xml;base64,PHN2Zy8+"], [prefix+"bm90LWEtanBlZw=="], [jpeg.slice(0,-4)],
-    [prefix+wide.toString("base64")], [prefix+"A".repeat(409604)], Array(7).fill(jpeg)
+    [prefix+wide.toString("base64")], [prefix+"A".repeat(409604)], Array(13).fill(jpeg)
   ]){
     assert.throws(() => parse([{...lot,fotos}]),/rentabilidad 1, fotos/);
+  }
+});
+
+test("a sale may have a photo, color and size even when its lot has no gallery", async () => {
+  const entry = {...sale,color:"Negro",talle:"L"};
+  const original = parse([{...lot,ventas:[entry]}]);
+  const photo = {id:"black",blob:new Blob([bytes],{type:"image/jpeg"})};
+  original.rentabilidad[0].ventas[0].foto = photo;
+  const exported = await sandbox.GastosStorage.exportPhotos(original);
+  const restored = sandbox.GastosStorage.parseBackup(JSON.stringify(exported));
+  assert.equal(original.rentabilidad[0].ventas[0].foto,photo);
+  assert.deepEqual(restored.rentabilidad,[{...lot,ventas:[{...entry,foto:jpeg}]}]);
+});
+
+test("two sales retain distinct images and variants alongside the product gallery", async () => {
+  // Segundo JPEG de 1 × 1 con píxel blanco en vez de negro.
+  const white = jpeg.replace("AJUAB//Z","AKpAB//Z");
+  const entries = [
+    {...sale,foto:jpeg,color:"Negro",talle:"M"},
+    {...sale,id:"two",foto:white,color:"Blanco",talle:"XL"}
+  ];
+  const item = {...lot,fotos:[white,jpeg],ventas:entries};
+  const original = parse([item],[income]);
+  const {exportPhotos,parseBackup} = sandbox.GastosStorage;
+  const exported = await exportPhotos(original);
+  const restored = parseBackup(JSON.stringify(exported));
+  assert.notEqual(white,jpeg);
+  assert.deepEqual(restored.rentabilidad,[item]);
+  assert.deepEqual(restored.ingresos,[income]);
+  assert.deepEqual(original.rentabilidad,[item]);
+});
+
+test("backup validation rejects malformed sale photos, colors and sizes", () => {
+  for(const changes of [
+    {foto:null}, {foto:[]}, {foto:{id:"a",blob:{}}}, {foto:"https://example.org/x.jpg"},
+    {foto:jpeg.slice(0,-4)}, {color:12}, {talle:false}
+  ]){
+    assert.throws(() => parse([{...lot,ventas:[{...sale,...changes}]}]),/rentabilidad 1, venta 1/);
   }
 });

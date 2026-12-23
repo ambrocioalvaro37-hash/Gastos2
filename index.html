@@ -5,7 +5,7 @@
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png"/>
 <link rel="apple-touch-icon" href="icon-192.png"/>
 <link rel="preload" href="fonts/dm-sans.woff2" as="font" type="font/woff2" crossorigin/>
-<link rel="stylesheet" href="styles.css?v=18"/>
+<link rel="stylesheet" href="styles.css?v=19"/>
 <title>Gastos ARS/USD</title>
 </head>
 <body data-storage="loading">
@@ -83,7 +83,7 @@
       <details><summary>¿Qué dólar usa cada gasto?</summary><p>Elegí compra o venta al cargar el gasto. La app conserva la cotización de esa fecha. Si falta, podés completarla desde Historial.</p></details>
       <details><summary>¿Dónde veo cuánto me queda?</summary><p>En Ingresos, el saldo acumulado suma tus ingresos y resta tus gastos hasta hoy, por moneda. En Dinero disponible manual podés indicar el saldo que tenés hoy.</p></details>
       <details><summary>¿Cómo vendo parte de un lote?</summary><p>En Stock, cargá la cantidad, el costo de toda la mercadería y el envío por separado. Tocá Vender y elegí las unidades y el precio de cada una. Sumá el cobro a Ingresos solo si todavía no lo registraste.</p></details>
-      <details><summary>¿Cómo agrego fotos a un producto?</summary><p>En Stock, tocá Fotos junto al producto. Usá la cámara o elegí imágenes de la galería. Tocá una foto para ampliarla y elegirla como portada. Las fotos se guardan en tu dispositivo y se incluyen en las copias de seguridad.</p></details>
+      <details><summary>¿Cómo agrego fotos a un producto?</summary><p>En Stock, tocá Fotos junto al producto. Usá la cámara o elegí imágenes de la galería. Tocá una foto para ampliarla y elegirla como portada. En Vender, elegí la foto de la unidad vendida, su color y su talle. Podés cambiarlos en Vendidos desde Editar detalle. Las fotos se guardan en tu dispositivo y en las copias de seguridad.</p></details>
       <details><summary>¿Cómo guardo una copia?</summary><p>Tocá el ícono de perfil de arriba y elegí Exportar. Guardá el archivo en un lugar seguro para recuperar los datos desde Importar.</p></details>
     </div>
   </dialog>
@@ -416,16 +416,18 @@
   </form>
 </dialog>
 
+<template id="photoSourceButtons">
+  <button type="button" class="cameraButton"><svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg>Cámara</button>
+  <input type="file" accept="image/*" capture="environment" aria-label="Sacar foto" hidden/>
+  <button type="button" class="galleryButton"><svg class="icon" aria-hidden="true"><use href="#i-gallery"/></svg>Galería</button>
+  <input type="file" accept="image/*" aria-label="Elegir foto" hidden/>
+</template>
+
 <template id="photoFields">
   <fieldset class="photoFields">
     <legend><span class="photoLabel">Fotos (opcional)</span> <span class="photoCount"></span></legend>
     <div class="photoGrid"></div>
-    <div class="photoSources">
-      <button type="button" class="cameraButton"><svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg>Cámara</button>
-      <input type="file" accept="image/*" capture="environment" aria-label="Sacar foto" hidden/>
-      <button type="button" class="galleryButton"><svg class="icon" aria-hidden="true"><use href="#i-gallery"/></svg>Galería</button>
-      <input type="file" accept="image/*" multiple aria-label="Elegir fotos" hidden/>
-    </div>
+    <div class="photoSources"></div>
     <div class="photoMessage muted" role="status"></div>
   </fieldset>
 </template>
@@ -433,7 +435,7 @@
 <dialog class="card rentDialog" id="photoDialog" aria-labelledby="photoTitle">
   <h2 id="photoTitle">Fotos del producto</h2>
   <strong id="photoName"></strong>
-  <p class="muted" id="photoHint"></p>
+  <p class="muted" id="photoHint">La portada se muestra en Stock. Al vender, podés elegir otra foto para cada venta.</p>
   <div id="editPhotos"></div>
   <p id="photoStatus" class="muted dialogStatus" role="alert"></p>
   <div class="dialogActions">
@@ -471,23 +473,64 @@
   </form>
 </dialog>
 
+<template id="saleDetailFields">
+  <button type="button" class="salePhotoSlot" data-sale-photo aria-haspopup="dialog" aria-controls="salePhotoDialog">
+    <svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg>
+    <span>Foto</span>
+  </button>
+  <label>Color<input data-sale-color placeholder="Ej. Negro" maxlength="60" autocomplete="off"/></label>
+  <label>Talle<input data-sale-size placeholder="Ej. L" maxlength="30" autocomplete="off"/></label>
+</template>
+
+<dialog class="card rentDialog" id="salePhotoDialog" aria-labelledby="salePhotoTitle">
+  <h2 id="salePhotoTitle" tabindex="-1" autofocus>Foto de la venta</h2>
+  <p class="muted">Elegí la foto de la unidad vendida. La portada del lote se mantiene.</p>
+  <fieldset class="photoFields">
+    <div class="photoSources"></div>
+    <div class="photoMessage muted" role="status"></div>
+    <div id="saleLotGallery">
+      <h3>Fotos del lote</h3>
+      <div id="saleLotOptions"></div>
+    </div>
+    <div id="salePhotoSelection" hidden>
+      <button type="button" id="salePhotoPreview" aria-label="Ampliar la foto elegida"></button>
+      <button type="button" class="ghost" id="btnClearSalePhoto">Quitar foto</button>
+    </div>
+  </fieldset>
+  <div class="dialogActions">
+    <button type="button" class="ghost" id="btnCancelSalePhoto">Cancelar</button>
+    <button type="button" class="primary" id="btnApplySalePhoto">Usar foto</button>
+  </div>
+</dialog>
+
+<dialog class="card rentDialog" id="editSaleDialog" aria-labelledby="editSaleTitle">
+  <h2 id="editSaleTitle">Detalle de la venta</h2>
+  <strong id="editSaleName"></strong>
+  <p class="muted" id="editSaleInfo"></p>
+  <div id="editSaleDetails" class="saleDetails"></div>
+  <p id="editSaleStatus" class="muted dialogStatus" role="alert"></p>
+  <div class="dialogActions">
+    <button type="button" class="ghost" id="btnCancelSaleDetails">Cancelar</button>
+    <button type="button" class="primary" id="btnSaveSaleDetails">Guardar</button>
+  </div>
+</dialog>
+
 <dialog class="card rentDialog" id="rentVentaPanel" aria-labelledby="rentVentaTitle">
   <h2 id="rentVentaTitle">Registrar venta</h2>
-  <div id="rentVentaProduct" class="productHeader">
-    <strong id="rentVentaNombre"></strong>
-  </div>
+  <strong id="rentVentaNombre"></strong>
   <div class="muted pendingConversion" id="rentDraftNotice" hidden></div>
   <div class="rentStockRow">
     <span class="muted" id="rentVentaStock"></span>
     <button class="ghost" id="btnVentaAdjust" type="button">Ajustar cantidad</button>
   </div>
+  <div id="rentSaleDetails" class="saleDetails"></div>
   <div class="muted pendingConversion" id="rentSingleHint" hidden>Si compraste varias unidades, ajustá la cantidad del lote antes de vender.</div>
   <div class="rentFields">
     <div><label id="rentFechaVentaLabel" for="rentFechaVenta">Fecha de venta</label><input type="date" id="rentFechaVenta" data-date-picker/></div>
     <div><label id="rentVentaCurrencyLabel" for="rentVentaCurrency">Moneda de venta</label><select id="rentVentaCurrency" data-choice="segments"><option value="ARS">ARS</option><option value="USD">USD</option></select></div>
     <div><label for="rentVentaCantidad">Cantidad a vender</label><input type="number" min="1" step="1" inputmode="numeric" id="rentVentaCantidad" value="1"/></div>
     <div><label for="rentPrecioVenta">Precio por unidad</label><input type="number" min="0.01" step="0.01" inputmode="decimal" id="rentPrecioVenta" placeholder="0,00"/></div>
-    <div class="rentWide"><label for="rentVentaDesc">Descripción (opcional)</label><input id="rentVentaDesc" placeholder="Ej. Modelo, color y talle"/></div>
+    <div class="rentWide"><label for="rentVentaDesc">Descripción (opcional)</label><input id="rentVentaDesc" placeholder="Ej. Modelo o nota de entrega"/></div>
   </div>
   <div class="rentBreakdown" id="rentVentaPreview" aria-live="polite"></div>
   <label class="rentIncomeToggle"><input type="checkbox" id="rentVentaIngreso"/>Sumar el cobro a Ingresos</label>
@@ -540,4 +583,4 @@
   </div>
 </dialog>
 
-<script src="finance.js?v=18"></script><script src="storage.js?v=18"></script><script src="photos.js?v=18"></script><script src="app.js?v=18"></script></body></html>
+<script src="finance.js?v=19"></script><script src="storage.js?v=19"></script><script src="photos.js?v=19"></script><script src="app.js?v=19"></script></body></html>

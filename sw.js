@@ -1,8 +1,8 @@
-const CACHE = "gastos-pwa-v18";
+const CACHE = "gastos-pwa-v19";
 // Keep the script versions in sync with index.html when releasing a new shell.
 const ASSETS = [
-  "./", "./index.html", "./finance.js?v=18", "./storage.js?v=18", "./photos.js?v=18", "./app.js?v=18",
-  "./styles.css?v=18", "./fonts/dm-sans.woff2", "./fonts/archivo-black.woff2",
+  "./", "./index.html", "./finance.js?v=19", "./storage.js?v=19", "./photos.js?v=19", "./app.js?v=19",
+  "./styles.css?v=19", "./fonts/dm-sans.woff2", "./fonts/archivo-black.woff2",
   "./manifest.json", "./icon-192.png", "./icon-512.png"
 ];
 const scope = self.registration.scope;

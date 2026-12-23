@@ -14,7 +14,7 @@
   };
   const sections = Object.keys(legacyKeys);
   const updateSignal = "gastos2_revision";
-  const photoLimit = 6;
+  const photoLimit = 12;
   const photoMaxSide = 1280;
   const photoMaxBytes = 300 * 1024;
   const photoPrefix = "data:image/jpeg;base64,";
@@ -197,15 +197,21 @@
     if(!backup.rentabilidad) return backup;
     const rentabilidad = [];
     for(const lot of backup.rentabilidad){
-      if(!Object.hasOwn(lot,"fotos")){
-        rentabilidad.push(lot);
-        continue;
+      const item = {...lot};
+      if(Object.hasOwn(lot,"fotos")){
+        const field = "fotos del producto";
+        check(Array.isArray(lot.fotos) && lot.fotos.length<=photoLimit,field);
+        item.fotos = [];
+        for(const photo of lot.fotos) item.fotos.push(await exportPhoto(photo,field));
       }
-      const field = "fotos del producto";
-      check(Array.isArray(lot.fotos) && lot.fotos.length<=photoLimit,field);
-      const fotos = [];
-      for(const photo of lot.fotos) fotos.push(await exportPhoto(photo,field));
-      rentabilidad.push({...lot,fotos});
+      if(lot.ventas){
+        item.ventas = [];
+        for(const sale of lot.ventas){
+          item.ventas.push(sale.foto===undefined ? sale
+            : {...sale,foto:await exportPhoto(sale.foto,"foto de la venta")});
+        }
+      }
+      rentabilidad.push(item);
     }
     return {...backup,rentabilidad};
   }
@@ -246,6 +252,9 @@
     let remaining = value.cantidad;
     const ventas = records(value.ventas,`${field}, venta`,(entry,saleField) => {
       check(quantity(entry.cantidad) && entry.cantidad<=remaining && optional(entry.descripcion,text),saleField);
+      check(entry.color===undefined || text(entry.color),`${saleField}, color`);
+      check(entry.talle===undefined || text(entry.talle),`${saleField}, talle`);
+      if(entry.foto!==undefined) checkPhotoUrl(entry.foto,`${saleField}, foto`);
       remaining -= entry.cantidad;
       return sale(entry,saleField,legacy,true);
     });
@@ -401,9 +410,13 @@
   function pickData(backup){
     const data=Object.fromEntries(sections.map(section => [section,backup[section]]));
     if(data.rentabilidad){
-      data.rentabilidad = data.rentabilidad.map(lot => lot.fotos
-        ? {...lot,fotos:lot.fotos.map(localPhoto)}
-        : lot);
+      data.rentabilidad = data.rentabilidad.map(lot => {
+        const item = {...lot};
+        if(lot.fotos) item.fotos = lot.fotos.map(localPhoto);
+        if(lot.ventas) item.ventas = lot.ventas.map(sale => sale.foto===undefined ? sale
+          : {...sale,foto:localPhoto(sale.foto)});
+        return item;
+      });
     }
     if(Object.hasOwn(backup,"availableMoney")) data.availableMoney=backup.availableMoney;
     return withAvailableMoney(data);

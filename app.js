@@ -15,7 +15,8 @@ const historicalBlueQuotes=new Map();
 let eventos=[], ingresos=[], fechasImp=[], rentabilidad=[];
 let snapshot=null, editingExpense=null, editingIncome=null, editingEvent=null, editingDate=null, sellingItem=null;
 let conversionDraft=null, backupDraft=null, availableDraft=null, quantityDraft=null, saleSource=null;
-let newProductPhotos, editProductPhotos, photoDraft=null, salePhotos=null;
+let newProductPhotos, editProductPhotos, photoDraft=null;
+let newSaleDetails, editSaleDetails, saleDetailsDraft=null;
 let calCurrent=new Date(); calCurrent.setDate(1);
 let calSelectedISO=todayISO();
 let historyDayISO=null;
@@ -198,6 +199,16 @@ async function init(){
     photoDraft=null;
     editProductPhotos.reset();
   };
+  newSaleDetails=GastosPhotos.createSaleDetails($("rentSaleDetails"));
+  editSaleDetails=GastosPhotos.createSaleDetails($("editSaleDetails"));
+  $("btnSaveSaleDetails").onclick=saveSaleDetails;
+  $("btnCancelSaleDetails").onclick=()=>$("editSaleDialog").close();
+  $("editSaleDialog").oncancel=event=>{if($("btnSaveSaleDetails").disabled) event.preventDefault();};
+  $("editSaleDialog").onclose=()=>{
+    if($("editSaleDialog").open) return;
+    saleDetailsDraft=null;
+    editSaleDetails.reset();
+  };
   $("rentNew").open=!rentabilidad.length;
   $("rentNew").oninput=previewPurchase;
   $("rentQuantityInput").oninput=previewQuantity;
@@ -210,8 +221,7 @@ async function init(){
     if($("rentVentaPanel").open) return;
     sellingItem=null;
     saleSource=null;
-    salePhotos=null;
-    clearSalePhotos();
+    newSaleDetails.reset();
   };
   $("btnConfirmVenta").onclick=onConfirmVenta;
   $("btnCancelVenta").onclick=()=>$("rentVentaPanel").close();
@@ -1642,30 +1652,20 @@ function changeLot(data,previous,changes){
   changeRecord(data,"rentabilidad",previous,next);
 }
 
-function openProductPhotos(lot,fromSale=false){
-  photoDraft={lot,fromSale};
+function openProductPhotos(lot){
+  photoDraft=lot;
   $("photoName").textContent=lot.nombre;
-  $("photoHint").textContent=fromSale
-    ?"Al confirmar la venta, se actualizarán las fotos de todo el lote."
-    :"Estas fotos se muestran en el inventario y en todas las ventas de este lote.";
   $("photoStatus").textContent="";
-  $("btnSavePhotos").textContent=fromSale?"Listo":"Guardar fotos";
-  editProductPhotos.reset(fromSale ? (salePhotos??lot.fotos) : lot.fotos);
+  editProductPhotos.reset(lot.fotos);
   $("photoDialog").showModal();
 }
 
 async function saveProductPhotos(){
   if(!photoDraft||$("btnSavePhotos").disabled) return;
-  const {lot,fromSale}=photoDraft;
+  const lot=photoDraft;
   const fotos=editProductPhotos.photos;
   const original=lot.fotos??[];
   const unchanged=fotos.length===original.length&&fotos.every((photo,i)=>photo.id===original[i].id);
-  if(fromSale){
-    salePhotos=unchanged?null:fotos;
-    showSalePhotos();
-    $("photoDialog").close();
-    return;
-  }
   if(unchanged){
     $("photoDialog").close();
     return;
@@ -1681,14 +1681,32 @@ async function saveProductPhotos(){
   }
 }
 
-function clearSalePhotos(){
-  GastosPhotos.releaseImages($("rentVentaProduct"));
-  $("rentVentaProduct").querySelector("[data-photos]")?.remove();
+function openSaleDetails(lot,sale){
+  saleDetailsDraft={lot,sale};
+  $("editSaleName").textContent=lot.nombre;
+  $("editSaleInfo").textContent=rateDateLabel(sale.fechaVenta)+" · "+formatAmount(sale.precioVentaCurrency,sale.precioVenta);
+  $("editSaleStatus").textContent="";
+  editSaleDetails.reset(lot,sale);
+  $("editSaleDialog").showModal();
 }
 
-function showSalePhotos(){
-  clearSalePhotos();
-  $("rentVentaProduct").append(GastosPhotos.photoButton(salePhotos??sellingItem.fotos,()=>openProductPhotos(sellingItem,true)));
+async function saveSaleDetails(){
+  if(!saleDetailsDraft||$("btnSaveSaleDetails").disabled) return;
+  const {lot,sale}=saleDetailsDraft;
+  const details=editSaleDetails.read();
+  const {color,talle,foto,...original}=sale;
+  if(color===details.color&&talle===details.talle&&foto?.id===details.foto?.id){
+    $("editSaleDialog").close();
+    return;
+  }
+  const ventas=lot.ventas.map(entry=>entry===sale ? {...original,...details} : entry);
+  $("btnCancelSaleDetails").disabled=true;
+  const saved=await commit(data=>changeLot(data,lot,{ventas}),"btnSaveSaleDetails","editSaleStatus");
+  $("btnCancelSaleDetails").disabled=false;
+  if(saved){
+    $("editSaleDialog").close();
+    showToast("Detalle de la venta actualizado");
+  }
 }
 
 function validQuantity(n){
@@ -1811,8 +1829,7 @@ function startVenta(lot,draft=null){
     ?`Al confirmar, la cantidad comprada pasará de ${saleSource.cantidad} a ${lot.cantidad} y se descontará la venta.`
     :"Revisá los datos del enlace antes de confirmar la venta.";
   $("rentVentaNombre").textContent=lot.nombre;
-  salePhotos=null;
-  showSalePhotos();
+  newSaleDetails.reset(lot);
   $("btnVentaAdjust").hidden=!!draft||!!lot.ventas.length;
   setChoiceValue("rentFechaVenta",draft?.date??todayISO());
   setChoiceValue("rentVentaCurrency","ARS");
@@ -1873,7 +1890,7 @@ function previewSale(){
 async function onConfirmVenta(){
   const lot=sellingItem, previous=saleSource??lot;
   if(!lot) return;
-  const sale={...saleFields(),id:crypto.randomUUID()};
+  const sale={...saleFields(),...newSaleDetails.read(),id:crypto.randomUUID()};
   const status=$("rentVentaStatus");
   if(!validQuantity(sale.cantidad)||sale.cantidad>stock(lot)){
     status.textContent="Revisá la cantidad y el stock disponible.";
@@ -1892,7 +1909,6 @@ async function onConfirmVenta(){
   if(duplicate&&
     !confirm("Ya hay un ingreso del mismo monto y fecha. ¿Querés registrar otro ingreso por esta venta?")) return;
   const changes={cantidad:lot.cantidad,ventas:[...previous.ventas,sale]};
-  if(salePhotos) changes.fotos=salePhotos;
   const saved=await commit(data=>{
     changeLot(data,previous,changes);
     if(addIncome){
@@ -1970,6 +1986,10 @@ function renderSaleItem({lot,sale}){
   const income=linkedIncome(ingresos,lot,sale);
   li.innerHTML=`<div class="productHeader">
       <div><strong>${escapeHtml(lot.nombre)} × ${sale.cantidad}</strong>
+        ${sale.color||sale.talle?`<div class="saleVariant">
+          ${sale.color?`<span>${escapeHtml(sale.color)}</span>`:""}
+          ${sale.talle?`<span>Talle ${escapeHtml(sale.talle)}</span>`:""}
+        </div>`:""}
         ${sale.descripcion?`<div>${escapeHtml(sale.descripcion)}</div>`:""}
       </div>
     </div>
@@ -1982,8 +2002,12 @@ function renderSaleItem({lot,sale}){
       <div class="muted">Compra del lote · ${rateDateLabel(lot.fechaCompra)}</div>${rentConversion(lot)}
       <div class="muted">Venta · ${rateDateLabel(sale.fechaVenta)}</div>${rentConversion(lot,sale)}
     </details>
-    <div class="actions"><button class="ghost" data-undo>Deshacer venta</button></div>`;
-  li.querySelector(".productHeader").append(GastosPhotos.photoButton(lot.fotos,()=>openProductPhotos(lot)));
+    <div class="actions">
+      <button class="ghost" data-edit-sale>Editar detalle</button>
+      <button class="ghost" data-undo>Deshacer venta</button>
+    </div>`;
+  if(sale.foto) li.querySelector(".productHeader").append(GastosPhotos.saleThumbnail(sale.foto));
+  li.querySelector("[data-edit-sale]").onclick=()=>openSaleDetails(lot,sale);
   li.querySelector("details").open=gain===null;
   li.querySelector("[data-undo]").onclick=()=>volverInventario(lot,sale);
   return li;
@@ -2164,10 +2188,11 @@ function showBackupPreview(backup,current,mode){
     return li;
   });
   const other=document.createElement("li");
-  const photos=backup.rentabilidad?.reduce((sum,lot)=>sum+(lot.fotos?.length||0),0);
+  const photos=backup.rentabilidad?.reduce((sum,lot)=>
+    sum+(lot.fotos?.length||0)+(lot.ventas?.filter(sale=>sale.foto).length||0),0);
   if(photos){
     const line=document.createElement("li");
-    line.textContent="Fotos de productos: "+photos;
+    line.textContent="Fotos de productos y ventas: "+photos;
     lines.push(line);
   }
   other.textContent="También se reemplazarán las preferencias y la cotización guardada.";

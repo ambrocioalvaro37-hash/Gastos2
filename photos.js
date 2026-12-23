@@ -105,6 +105,145 @@
     viewer.showModal();
   }
 
+  function bindSources(container,onChange,multiple){
+    const sources=container.querySelector(".photoSources");
+    sources.append(document.getElementById("photoSourceButtons").content.cloneNode(true));
+    if(multiple){
+      const gallery=sources.querySelector("input:not([capture])");
+      gallery.multiple=true;
+      gallery.setAttribute("aria-label","Elegir fotos");
+    }
+    for(const input of sources.querySelectorAll("input")){
+      input.previousElementSibling.onclick=()=>input.click();
+      input.onchange=()=>onChange(input);
+    }
+  }
+
+  function saleThumbnail(photo){
+    const button=document.createElement("button");
+    button.type="button";
+    button.className="productPhotos";
+    button.setAttribute("aria-label","Ampliar foto de la venta");
+    button.append(photoImage(photo,""));
+    button.onclick=()=>viewPhoto([photo],0);
+    return button;
+  }
+
+  // Una venta guarda la imagen elegida, no la posición que ocupa en el lote.
+  function createSalePicker(){
+    const dialog=document.getElementById("salePhotoDialog");
+    const fields=dialog.querySelector("fieldset");
+    const message=fields.querySelector(".photoMessage");
+    const options=document.getElementById("saleLotOptions");
+    const selection=document.getElementById("salePhotoSelection");
+    const preview=document.getElementById("salePhotoPreview");
+    const apply=document.getElementById("btnApplySalePhoto");
+    let draft=null;
+
+    function select(photo){
+      draft.photo=photo;
+      message.textContent="";
+      releaseImages(preview);
+      preview.replaceChildren();
+      if(photo) preview.append(photoImage(photo,"Foto elegida"));
+      selection.hidden=!photo;
+      for(const button of options.children){
+        button.setAttribute("aria-pressed",button.dataset.lotPhoto===photo?.id);
+      }
+      apply.disabled=!photo&&!draft.original;
+      apply.textContent=photo?"Usar foto":"Sin foto";
+    }
+    bindSources(dialog,async input=>{
+      const file=input.files[0], current=draft;
+      input.value="";
+      if(!file||!current||fields.disabled) return;
+      fields.disabled=apply.disabled=true;
+      message.textContent="Preparando foto…";
+      try{
+        const photo=await preparePhoto(file);
+        if(current===draft) select(photo);
+      }catch(error){
+        if(current===draft){
+          select(current.photo);
+          message.textContent=error.message;
+        }
+      }finally{
+        if(current===draft) fields.disabled=false;
+      }
+    });
+    preview.onclick=()=>viewPhoto([draft.photo],0);
+    document.getElementById("btnClearSalePhoto").onclick=()=>select(null);
+    document.getElementById("btnCancelSalePhoto").onclick=()=>dialog.close();
+    apply.onclick=()=>{
+      draft.onSelect(draft.photo);
+      dialog.close();
+    };
+    dialog.onclose=()=>{
+      if(dialog.open) return;
+      draft=null;
+      releaseImages(dialog);
+      options.replaceChildren();
+      preview.replaceChildren();
+    };
+
+    return (photos,original,onSelect)=>{
+      draft={original,onSelect};
+      fields.disabled=false;
+      releaseImages(options);
+      options.replaceChildren();
+      document.getElementById("saleLotGallery").hidden=!photos.length;
+      photos.forEach((photo,index)=>{
+        const button=document.createElement("button");
+        button.type="button";
+        button.dataset.lotPhoto=photo.id;
+        button.append(photoImage(photo,index===0?"Portada del lote":"Foto "+(index+1)+" del lote"));
+        if(index===0){
+          const tag=document.createElement("span");
+          tag.textContent="Portada";
+          button.append(tag);
+        }
+        button.onclick=()=>select(photo);
+        options.append(button);
+      });
+      select(original);
+      dialog.showModal();
+    };
+  }
+
+  const chooseSalePhoto=createSalePicker();
+
+  function createSaleDetails(container){
+    container.append(document.getElementById("saleDetailFields").content.cloneNode(true));
+    const button=container.querySelector("[data-sale-photo]");
+    const color=container.querySelector("[data-sale-color]");
+    const size=container.querySelector("[data-sale-size]");
+    let choices=[], selected=null;
+    function setPhoto(photo){
+      selected=photo;
+      releaseImages(button);
+      button.querySelector("img")?.remove();
+      if(photo) button.prepend(photoImage(photo,""));
+      button.querySelector("span").textContent=photo?"Cambiar":"Foto";
+      button.setAttribute("aria-label",photo?"Cambiar foto de la venta":"Elegir foto de la venta");
+    }
+    button.onclick=()=>chooseSalePhoto(choices,selected,setPhoto);
+    return {
+      reset(lot={},sale={}){
+        choices=lot.fotos??[];
+        color.value=sale.color??"";
+        size.value=sale.talle??"";
+        setPhoto(sale.foto??null);
+      },
+      read(){
+        const details={};
+        if(selected) details.foto=selected;
+        if(color.value.trim()) details.color=color.value.trim();
+        if(size.value.trim()) details.talle=size.value.trim();
+        return details;
+      }
+    };
+  }
+
   function createEditor(container,saveButton){
     container.append(document.getElementById("photoFields").content.cloneNode(true));
     const fields=container.querySelector("fieldset");
@@ -186,10 +325,7 @@
       fields.disabled=saveButton.disabled=false;
       render();
     }
-    for(const input of fields.querySelectorAll('input[type="file"]')){
-      input.previousElementSibling.onclick=()=>input.click();
-      input.onchange=()=>addFiles(input);
-    }
+    bindSources(container,addFiles,true);
     reset();
     return {
       reset,
@@ -198,5 +334,5 @@
     };
   }
 
-  globalThis.GastosPhotos={createEditor,photoButton,releaseImages};
+  globalThis.GastosPhotos={createEditor,photoButton,releaseImages,createSaleDetails,saleThumbnail};
 })();
