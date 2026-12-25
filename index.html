@@ -5,7 +5,7 @@
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png"/>
 <link rel="apple-touch-icon" href="icon-192.png"/>
 <link rel="preload" href="fonts/dm-sans.woff2" as="font" type="font/woff2" crossorigin/>
-<link rel="stylesheet" href="styles.css?v=19"/>
+<link rel="stylesheet" href="styles.css?v=20"/>
 <title>Gastos ARS/USD</title>
 </head>
 <body data-storage="loading">
@@ -26,6 +26,7 @@
   <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></symbol>
   <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 15V3m-5 5 5-5 5 5M4 16v4h16v-4"/></symbol>
   <symbol id="i-settings" viewBox="0 0 24 24"><path d="M3 7h3m5 0h10M3 17h10m5 0h3"/><circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></symbol>
   <symbol id="i-guide" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="M9 9a3 3 0 1 1 4 2.8c-.9.3-1 .8-1 1.7m0 3.1v.1"/></symbol>
 </svg>
 <div class="appShell">
@@ -176,99 +177,94 @@
   </div>
 
   <section class="card" id="viewList" style="display:none;">
-    <div class="row" style="justify-content:space-between;align-items:center;">
-      <h2 style="margin:0;">Historial</h2>
-      <button class="ghost" id="btnHistoryToMonth" style="width:auto;">Ir a Mes</button>
+    <div class="formTitle">
+      <h2>Historial</h2>
+      <button class="ghost" id="btnHistoryToMonth">Ir a Mes</button>
     </div>
 
-    <div id="dayFilterBar" class="pill" style="display:none;margin-top:10px;">
-      Día: <strong id="dayFilterText">—</strong> • Total: <strong id="dayFilterUSD">—</strong> / <strong id="dayFilterARS">—</strong>
-      <span class="pendingConversion" id="historyPending" hidden></span>
-      <button class="ghost" id="btnClearDayFilter" style="margin-left:8px;width:auto;">Quitar</button>
+    <div class="historyFilters">
+      <div><label class="visuallyHidden" id="filterMonthLabel" for="filterMonth">Filtrar mes</label><input type="month" id="filterMonth" data-date-picker/></div>
+      <div class="searchField">
+        <label class="visuallyHidden" for="filterText">Buscar por categoría, método o nota</label>
+        <svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>
+        <input type="search" id="filterText" placeholder="Buscar" autocomplete="off"/>
+      </div>
     </div>
 
-    <div class="row" style="margin-top:10px;">
-      <div style="flex:1;min-width:220px;"><label id="filterMonthLabel" for="filterMonth">Filtrar mes</label><input type="month" id="filterMonth" data-date-picker/></div>
-      <div style="flex:1;min-width:220px;"><label for="filterText">Buscar</label><input id="filterText" placeholder="comida, antojos, mp..."/></div>
+    <div class="totalBlock" id="historyTotal" role="status">
+      <span class="totalLabel" id="historyTotalLabel"></span>
+      <strong class="totalAmount money" id="historyTotalAmount"></strong>
+      <span class="muted" id="historyTotalMeta"></span>
+      <div class="muted pendingConversion" id="historyPending" hidden></div>
     </div>
+    <button class="ghost" id="btnClearDayFilter" hidden>Ver todo el mes</button>
 
-    <ul class="list" id="list"></ul>
-    <div class="muted empty" id="listEmpty" style="display:none;">No hay gastos con ese filtro.</div>
+    <div id="list"></div>
+    <div class="historyEmpty" id="listEmpty" hidden>
+      <p id="listEmptyText"></p>
+      <button class="ghost" id="btnListEmpty"></button>
+    </div>
   </section>
 
   <section class="card" id="viewMonth" style="display:none;">
-    <div class="row" style="justify-content:space-between;align-items:center;">
-      <h2 style="margin:0;">Mes</h2>
-      <button class="ghost" id="btnDayToHistory" style="width:auto;">Ver en Historial</button>
+    <div class="formTitle">
+      <h2>Mes</h2>
+      <button class="ghost" id="calToday">Ir a hoy</button>
     </div>
-    <div id="monthSummary" class="monthlySummary"></div>
+    <div class="datePickerNav">
+      <button class="ghost" id="calPrev" aria-label="Mes anterior">‹</button>
+      <div class="pill" id="calTitle" aria-live="polite">—</div>
+      <button class="ghost" id="calNext" aria-label="Mes siguiente">›</button>
+    </div>
 
-    <div class="row" style="align-items:end;margin-top:10px;">
-      <div style="flex:1;min-width:220px;">
-        <label>Calendario</label>
-        <div class="row" style="align-items:center;">
-          <button class="ghost" id="calPrev" aria-label="Mes anterior" style="width:auto;">‹</button>
-          <div class="pill" id="calTitle" style="flex:1;text-align:center;">—</div>
-          <button class="ghost" id="calNext" aria-label="Mes siguiente" style="width:auto;">›</button>
-        </div>
-        <div class="row" style="margin-top:8px;"><button class="ghost" id="calToday" style="width:auto;">Hoy</button></div>
+    <div class="totalBlock" id="monthTotal">
+      <span class="totalLabel">Gastaste</span>
+      <strong class="totalAmount money" id="monthTotalAmount"></strong>
+      <span class="muted" id="monthTotalMeta"></span>
+      <div class="muted pendingConversion" id="monthPending" hidden></div>
+    </div>
+    <div class="historyEmpty" id="monthEmpty" hidden>
+      <p id="monthEmptyText"></p>
+      <button class="ghost" id="btnMonthEmpty">Agregar gasto</button>
+    </div>
+
+    <section class="monthSection" id="monthBreakdown" aria-labelledby="breakdownTitle">
+      <h3 id="breakdownTitle">En qué gastaste</h3>
+      <div class="segmentedChoice" role="group" aria-label="Agrupar gastos">
+        <button type="button" data-month-group="category">Categoría</button>
+        <button type="button" data-month-group="method">Método</button>
       </div>
-    </div>
+      <div id="monthBars"></div>
+    </section>
 
-    <div class="card subcard" style="margin-top:12px;">
-      <div class="row" style="justify-content:space-between;align-items:center;">
-        <div class="pill">Seleccionado: <strong id="calSelected">—</strong></div>
-        <div class="pill">Total día: <strong id="dayTotalUSD">—</strong> / <strong id="dayTotalARS">—</strong></div>
+    <section class="monthSection" aria-labelledby="calendarTitle">
+      <h3 id="calendarTitle">Día por día</h3>
+      <div id="calendarGrid"></div>
+      <p class="muted calLegend" id="calLegend" hidden><span class="dotEvent" aria-hidden="true"></span>Día con evento</p>
+      <div class="dayDetails" id="dayDetails">
+        <h4><span id="calSelected"></span><span class="money" id="dayTotal"></span></h4>
+        <p class="muted" id="dayEmpty" hidden></p>
+        <ul class="list" id="dayList"></ul>
+        <ul class="list" id="dayEventsList" aria-label="Eventos del día"></ul>
+        <button class="ghost" id="btnDayToHistory">Ver en Historial</button>
       </div>
-      <div class="muted pendingConversion" id="dayPending" hidden></div>
-    </div>
-    <div class="card subcard" style="margin-top:12px;">
-      <div id="calendarGrid" style="margin-top:0;"></div>
-    </div>
+    </section>
 
-    <div class="card subcard" style="margin-top:12px;">
-      <h2 style="margin:0 0 10px;font-size:16px;">Gastos del día</h2>
-      <ul class="list" id="dayList"></ul>
-      <div class="muted" id="dayEmpty" style="display:none;">No hay gastos en este día.</div>
-    </div>
+    <section class="monthSection" aria-labelledby="balanceTitle">
+      <h3 id="balanceTitle">Saldo del mes</h3>
+      <div id="monthSummary" class="monthlySummary"></div>
+    </section>
 
-    <div class="card subcard" style="margin-top:12px;">
-      <h2 style="margin:0 0 10px;font-size:16px;">Eventos del día</h2>
-      <ul class="list" id="dayEventsList"></ul>
-      <div class="muted" id="dayEventsEmpty" style="display:none;">No hay eventos en este día.</div>
-    </div>
-
-    <div class="card subcard" style="margin-top:12px;">
-      <h2 style="margin:0 0 10px;font-size:16px;">Fechas importantes</h2>
-      <div class="row" style="align-items:end;">
-        <div style="flex:1;min-width:150px;"><label id="fechaImpDateLabel" for="fechaImpDate">Fecha</label><input type="date" id="fechaImpDate" data-date-picker/></div>
-        <div style="flex:2;min-width:200px;"><label for="fechaImpDesc">Descripción</label><input id="fechaImpDesc" placeholder="Cumpleaños, vencimiento, turno..."/></div>
-        <div class="editActions" style="margin-top:0;"><button class="ghost" id="btnSaveFechaImp">Guardar</button><button class="ghost" id="btnCancelFechaImp" hidden>Cancelar</button></div>
-      </div>
-      <ul class="list" id="fechasImpList" style="margin-top:10px;"></ul>
+    <section class="monthSection" aria-labelledby="importantTitle">
+      <h3 id="importantTitle">Fechas importantes</h3>
+      <ul class="list" id="fechasImpList"></ul>
       <div class="muted" id="fechasImpEmpty" style="display:none;">No hay fechas importantes cargadas.</div>
-    </div>
-
-    <div style="margin-top:12px;">
-      <h2 style="margin-top:0;">Gastos por categoría (USD)</h2>
-      <div id="catChartWrap" style="display:flex;gap:16px;align-items:center;flex-wrap:wrap;">
-        <svg id="catChart" width="140" height="140" viewBox="0 0 140 140"></svg>
-        <div id="catChartLegend" style="flex:1;min-width:150px;display:flex;flex-direction:column;gap:6px;"></div>
+      <div class="importantForm">
+        <div><label id="fechaImpDateLabel" for="fechaImpDate">Fecha</label><input type="date" id="fechaImpDate" data-date-picker/></div>
+        <div><label for="fechaImpDesc">Descripción</label><input id="fechaImpDesc" placeholder="Cumpleaños, vencimiento, turno..."/></div>
+        <div class="editActions"><button class="ghost" id="btnSaveFechaImp">Guardar</button><button class="ghost" id="btnCancelFechaImp" hidden>Cancelar</button></div>
       </div>
-      <div class="muted" id="catChartEmpty" style="display:none;">No hay datos para ese mes.</div>
-    </div>
-
-    <div style="margin-top:12px;">
-      <h2 style="margin-top:0;">Top categorías (por USD)</h2>
-      <ul class="list" id="catRank"></ul>
-      <div class="muted" id="catEmpty" style="display:none;">No hay datos para ese mes.</div>
-    </div>
-
-    <div style="margin-top:12px;">
-      <h2 style="margin-top:0;">Top métodos (ARS y USD)</h2>
-      <ul class="list" id="methodRank"></ul>
-      <div class="muted" id="methodEmpty" style="display:none;">No hay datos por método para ese mes.</div>
-    </div>
+    </section>
   </section>
 
   <section class="card" id="viewEvents" style="display:none;">
@@ -583,4 +579,4 @@
   </div>
 </dialog>
 
-<script src="finance.js?v=19"></script><script src="storage.js?v=19"></script><script src="photos.js?v=19"></script><script src="app.js?v=19"></script></body></html>
+<script src="finance.js?v=20"></script><script src="storage.js?v=20"></script><script src="photos.js?v=20"></script><script src="app.js?v=20"></script></body></html>

@@ -454,7 +454,7 @@ h1 em { font-style:normal; color:var(--accent); }
 .monthlySummary details{ margin-top:12px; }
 .monthlySummary details .monthlyRows{ margin-top:8px; }
 
-:is(#panelSettings,.monthlySummary details,.availableMoney,#rentNew,.quickGuide details) > summary {
+:is(#panelSettings,.monthlySummary details,.availableMoney,#rentNew,.quickGuide details,.moreBars) > summary {
   display:flex;
   align-items:center;
   gap:10px;
@@ -465,30 +465,98 @@ h1 em { font-style:normal; color:var(--accent); }
   list-style:none;
 }
 summary::-webkit-details-marker { display:none; }
-:is(#panelSettings,.monthlySummary details,.availableMoney,#rentNew,.quickGuide details) > summary::after {
+:is(#panelSettings,.monthlySummary details,.availableMoney,#rentNew,.quickGuide details,.moreBars) > summary::after {
   margin-left:auto;
   content:"+";
   line-height:1;
   font-size:21px;
 }
-:is(#panelSettings,.monthlySummary details,.availableMoney,#rentNew,.quickGuide details)[open] > summary::after { content:"−"; }
+:is(#panelSettings,.monthlySummary details,.availableMoney,#rentNew,.quickGuide details,.moreBars)[open] > summary::after { content:"−"; }
 /* El contenido nativo de details conserva su interacción cuando no admite animación. */
 @supports selector(details::details-content) and (interpolate-size:allow-keywords){
-  :is(#panelSettings, .monthlySummary details, .availableMoney, #rentNew){ interpolate-size:allow-keywords; }
-  :is(#panelSettings, .monthlySummary details, .availableMoney, #rentNew)::details-content{
+  :is(#panelSettings, .monthlySummary details, .availableMoney, #rentNew, .expense, .moreBars){ interpolate-size:allow-keywords; }
+  :is(#panelSettings, .monthlySummary details, .availableMoney, #rentNew, .expense, .moreBars)::details-content{
     overflow:clip;
     block-size:0;
     opacity:0;
     transition:block-size 180ms var(--ease-out), opacity 150ms ease, content-visibility 180ms allow-discrete;
   }
-  :is(#panelSettings, .monthlySummary details, .availableMoney, #rentNew)[open]::details-content{ block-size:auto; opacity:1; }
+  :is(#panelSettings, .monthlySummary details, .availableMoney, #rentNew, .expense, .moreBars)[open]::details-content{ block-size:auto; opacity:1; }
 }
 
 #btnSave.is-saved{ background:var(--good); border-color:var(--good); color:var(--bg0); }
-#list .item{ transition:background-color 150ms ease; }
+/* Historial */
+.visuallyHidden{ position:absolute; width:1px; height:1px; margin:-1px; padding:0; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+.money{ font-variant-numeric:tabular-nums; }
+.money small{ color:var(--muted); font-size:.68em; font-weight:650; letter-spacing:0; }
+#btnHistoryToMonth{ width:auto; }
+.historyFilters{ display:grid; grid-template-columns:minmax(0,1.5fr) minmax(0,1fr); gap:8px; }
+.historyFilters .datePickerTrigger{ padding-inline-start:11px; font-size:13px; }
+.historyFilters .datePickerTrigger > span{ white-space:nowrap; }
+.searchField{ position:relative; }
+.searchField .icon{ position:absolute; inset-inline-start:12px; inset-block-start:calc(50% - .6em); color:var(--muted); pointer-events:none; }
+.searchField input{ padding-inline-start:36px; }
+.totalBlock{ display:grid; gap:2px; margin-top:20px; }
+.totalLabel{ color:var(--muted); font-size:13px; font-weight:600; }
+.totalAmount{ font-size:30px; font-weight:800; line-height:1.2; letter-spacing:-.035em; overflow-wrap:anywhere; }
+#btnClearDayFilter{ width:auto; margin-top:10px; }
+/* El margen negativo deja lugar para el foco y el resaltado dentro del recorte de content-visibility. */
+.expenseDay{ margin:22px -8px 0; padding-inline:8px; content-visibility:auto; contain-intrinsic-size:auto 180px; }
+.expenseDay h3{
+  display:flex; flex-wrap:wrap; justify-content:space-between; align-items:baseline; gap:0 12px;
+  margin:0; padding-bottom:6px; border-bottom:1px solid var(--stroke2);
+  font-size:14px; font-weight:750; letter-spacing:-.01em;
+}
+.expenseDay h3 .money{ flex:none; color:var(--muted); font-size:13px; font-weight:650; letter-spacing:0; }
+:is(#list,#dayList) .item{ padding:0; transition:background-color 150ms ease; }
 #list .is-recent-expense{ background:var(--highlight); box-shadow:0 0 0 4px var(--highlight); border-radius:8px; }
-#calTitle{ justify-content:center; }
+.expense > summary{
+  display:grid; grid-template:"name amount arrow" auto "meta equivalent ." auto / minmax(0,1fr) auto 7px;
+  align-items:baseline; gap:2px 12px; padding:12px 0; list-style:none;
+}
+.expense > summary:focus-visible{ outline-offset:0; border-radius:8px; }
+.expense > summary::after{
+  content:""; grid-area:arrow; align-self:start; width:7px; height:7px; margin-top:6px;
+  border:solid var(--muted); border-width:0 2px 2px 0; transform:rotate(45deg); transition:transform 180ms var(--ease-out);
+}
+.expense[open] > summary::after{ transform:translateY(3px) rotate(225deg); }
+.expenseName{ grid-area:name; overflow-wrap:break-word; hyphens:auto; }
+.expenseMeta{ grid-area:meta; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+/* Al abrir el gasto, la nota se lee completa; si es larga, ocupa todo el ancho. */
+.expense[open] .expenseMeta{ max-width:65ch; white-space:pre-line; overflow-wrap:anywhere; }
+.expense.longMeta[open] > summary{ grid-template:"name amount arrow" auto "name equivalent ." 1fr "meta meta meta" auto / minmax(0,1fr) auto 7px; }
+.expense.longMeta[open] .expenseMeta{ margin-top:6px; }
+.expenseAmount{ grid-area:amount; text-align:end; font-size:16px; font-weight:800; letter-spacing:-.02em; }
+.expenseEquivalent{ grid-area:equivalent; margin:0; text-align:end; font-variant-numeric:tabular-nums; }
+.expenseDetail{ display:grid; gap:8px; padding-bottom:14px; }
+.expenseDetail .pendingConversion{ margin:0; }
+.expenseDetail .actions{ margin-top:4px; }
+.expenseDetail .actions button{ flex:1; min-height:44px; }
+.historyEmpty{ display:grid; justify-items:start; gap:12px; margin-top:22px; }
+.historyEmpty p{ margin:0; color:var(--muted); }
+.historyEmpty button{ width:auto; }
+@media (min-width:601px){
+  .historyFilters{ grid-template-columns:minmax(0,220px) minmax(0,1fr); }
+  .expenseDetail .actions button{ flex:none; min-width:110px; }
+}
+@media (max-width:355px){ .historyFilters{ grid-template-columns:minmax(0,1fr); } }
+/* Mes */
+#viewMonth .formTitle{ min-height:44px; }
+:is(#calToday,#btnDayToHistory){ width:auto; }
+#calTitle{ justify-content:center; min-height:44px; text-align:center; }
 #calPrev, #calNext{ font-size:20px; line-height:1; }
+.monthSection{ margin-top:30px; }
+.monthSection .segmentedChoice > button{ min-height:42px; }
+.barList{ margin:8px 0 0; padding:0; list-style:none; }
+/* La columna del porcentaje tiene ancho fijo para que todas las barras usen la misma escala. */
+.barList li{ display:grid; grid-template-columns:minmax(0,1fr) auto 5ch; align-items:center; gap:4px 0; padding:9px 0; }
+.barList strong{ overflow-wrap:anywhere; padding-inline-end:12px; }
+.barList li > .money:nth-child(2){ grid-column:2/4; font-weight:700; text-align:end; }
+.bar{ grid-column:1/3; height:8px; }
+.bar i{ display:block; min-width:3px; height:100%; border-radius:0 4px 4px 0; background:var(--accent); forced-color-adjust:none; }
+.barList .muted{ grid-column:3; font-size:12px; line-height:1; text-align:end; }
+.moreBars{ margin-top:4px; }
+.moreBars .barList{ margin-top:0; }
 
 .editActions{ display:flex; gap:8px; margin-top:10px; }
 .editActions > .ghost{ width:auto; }
@@ -699,33 +767,45 @@ body[data-storage="loading"] main{ visibility:hidden; }
 
 
 /* Calendario */
-.calGridHeader{display:grid; grid-template-columns: repeat(7,1fr); gap:8px;}
-.calGridDays{display:grid; grid-template-columns: repeat(7,1fr); gap:8px; margin-top:8px;}
-.calDayBtn{
-  height:56px;
-  border-radius: 16px;
-  border:1px solid var(--stroke);
-  background:var(--bg0);
-  color: var(--text);
-  padding: 8px 10px;
-  text-align:left;
+.calGrid{ display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:4px; }
+.calWeekdays{ margin-bottom:4px; color:var(--muted); font-size:12px; text-align:center; }
+.calDay{
+  position:relative; display:flex; flex-direction:column; align-items:center; gap:2px;
+  min-width:0; min-height:52px; padding:7px 0; border-color:transparent; border-radius:10px;
+  background:transparent; color:var(--text); font-variant-numeric:tabular-nums;
 }
-@media (hover: hover) and (pointer: fine){ .calDayBtn:hover{border-color: var(--stroke2); background: rgba(255,255,255,.06);} }
-.calDayBtn.sel{
-  border-color:var(--accent);
-  background:var(--highlight);
+.calDay strong{ font-size:15px; font-weight:650; line-height:1.25; }
+.calDay span{ color:var(--muted); font-size:11px; font-weight:600; line-height:1.25; }
+.calDay:has(span){ background:var(--bg0); }
+.calDay[aria-current="date"]{ border-color:var(--accent); }
+.calDay[aria-pressed="true"]{ background:var(--accent); border-color:var(--accent); color:var(--ink); }
+.calDay[aria-pressed="true"] span{ color:inherit; }
+.calDay:focus-visible{ outline-offset:-3px; }
+.calDay[aria-pressed="true"]:focus-visible{ outline-offset:2px; }
+@media (hover:hover) and (pointer:fine){ .calDay:not([aria-pressed="true"]):hover{ border-color:var(--stroke2); } }
+.dotEvent{ display:inline-block; flex:none; width:7px; height:7px; border-radius:50%; background:var(--text); }
+.calDay .dotEvent{ position:absolute; inset-block-start:6px; inset-inline-start:calc(50% + 11px); width:6px; height:6px; }
+.calDay[aria-pressed="true"] .dotEvent{ background:var(--ink); }
+.calLegend{ display:flex; align-items:center; gap:7px; margin:8px 0 0; }
+.dayDetails{ margin-top:18px; }
+.dayDetails h4{
+  display:flex; flex-wrap:wrap; justify-content:space-between; align-items:baseline; gap:0 12px;
+  margin:0; padding-bottom:6px; border-bottom:1px solid var(--stroke2); font-size:14px; font-weight:750;
 }
-.dot{
-  width:7px;height:7px;border-radius:50%;
-  background:var(--accent);
-  display:inline-block;
+.dayDetails h4:has(#calSelected:empty){ display:none; }
+.dayDetails h4 .money{ color:var(--muted); font-size:13px; font-weight:650; }
+#dayEmpty{ margin:12px 0 0; }
+.dayEvent{ display:flex; align-items:baseline; gap:9px; }
+.dayEvent strong{ flex:1; min-width:0; overflow-wrap:anywhere; }
+#dayList:not(:empty) + #dayEventsList:not(:empty){ border-top:1px solid var(--stroke); }
+#btnDayToHistory{ margin-top:8px; }
+.importantForm{ display:grid; gap:10px; margin-top:14px; }
+.importantForm .editActions{ margin-top:0; }
+@media (min-width:601px){
+  .calDay{ min-height:60px; }
+  .calDay span{ font-size:13px; }
+  .importantForm{ grid-template-columns:minmax(0,1fr) minmax(0,2fr) auto; align-items:end; }
 }
-.dotEvent{
-  width:7px;height:7px;border-radius:50%;
-  background:var(--muted);
-  display:inline-block;
-}
-.dotRow{display:flex; align-items:center; gap:6px;}
 .subcard{ background:var(--bg0); box-shadow:none; }
 
 /* Lotes y ventas */
@@ -1055,21 +1135,17 @@ body[data-storage="loading"] main{ visibility:hidden; }
     transition:none !important;
     scroll-behavior:auto !important;
   }
-  :is(#panelSettings, .monthlySummary details, .availableMoney, #rentNew)::details-content{ transition:none; }
+  :is(#panelSettings, .monthlySummary details, .availableMoney, #rentNew, .expense, .moreBars)::details-content{ transition:none; }
 }
 
 /* Pantallas angostas y textos largos */
-.itemTop > div:first-child, .row > *, #catChartLegend, .pill, #dayFilterBar { min-width:0; overflow-wrap:anywhere; }
+.itemTop > div:first-child, .row > *, .pill { min-width:0; overflow-wrap:anywhere; }
 .pill { flex-wrap:wrap; }
 .actions { align-items:center; flex-wrap:wrap; }
 @media(max-width:600px) {
   .itemTop { flex-wrap:wrap; }
   .itemTop .actions { width:100%; }
   .itemTop .actions button { flex:1; min-height:44px; }
-  .calGridHeader, .calGridDays { grid-template-columns:repeat(7,minmax(0,1fr));gap:3px; }
-  .calDayBtn { min-width:0;padding:4px 0; border-radius:8px; height:auto; min-height:54px; text-align:center; }
-  .calDayBtn .dotRow { flex-direction:column; gap:3px; }
-  .calDayBtn .muted { overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
   .methodPickerTrigger > span, .datePickerTrigger > span { white-space:normal; overflow-wrap:anywhere; }
   #calTitle { padding-inline:2px; }
 }
@@ -1092,6 +1168,7 @@ body[data-storage="loading"] main{ visibility:hidden; }
   .segmentedChoice > button { font-size:12px; }
   :is(.datePickerTrigger,.methodPickerTrigger) { padding-inline-start:6px; font-size:13px; }
   .billArt { width:76px; }
+  .calDay span { font-size:10px; }
   .rentStats > div { padding:10px 8px; }
   .rentCosts { font-size:11px; }
   #panelSettings > summary { font-size:13px; }

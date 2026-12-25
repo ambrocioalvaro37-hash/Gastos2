@@ -19,6 +19,7 @@ let newProductPhotos, editProductPhotos, photoDraft=null;
 let newSaleDetails, editSaleDetails, saleDetailsDraft=null;
 let calCurrent=new Date(); calCurrent.setDate(1);
 let calSelectedISO=todayISO();
+let monthGroup="category";
 let historyDayISO=null;
 let currentView="add";
 let expenseFormRevision=0, expenseSavedTimer, recentExpenseId=null, monthFlashTimer;
@@ -157,15 +158,20 @@ async function init(){
   $("btnAddMethod").onclick=addMethodFromUI;
 
   // Calendario
-  $("calPrev").onclick=()=>{calCurrent=addMonths(calCurrent,-1);renderCalendar();renderMonth();};
-  $("calNext").onclick=()=>{calCurrent=addMonths(calCurrent, 1);renderCalendar();renderMonth();};
-  $("calToday").onclick=()=>{const t=new Date();calCurrent=new Date(t.getFullYear(),t.getMonth(),1);calSelectedISO=todayISO();renderCalendar();renderMonth();renderDayDetails();};
+  $("calPrev").onclick=()=>showMonth(addMonths(calCurrent,-1));
+  $("calNext").onclick=()=>showMonth(addMonths(calCurrent,1));
+  $("calToday").onclick=()=>{calSelectedISO=todayISO();showMonth(addMonths(new Date(),0));};
+  $("btnMonthEmpty").onclick=()=>showView("add");
+  document.querySelectorAll("[data-month-group]").forEach(button=>button.onclick=()=>{
+    monthGroup=button.dataset.monthGroup;
+    renderMonth();
+  });
 
   // Mes -> Historial
   $("btnDayToHistory").onclick=()=>{historyDayISO=calSelectedISO;setChoiceValue("filterMonth",historyDayISO.slice(0,7));$("filterText").value="";showView("list");renderList();};
 
   // Historial -> Mes
-  $("btnHistoryToMonth").onclick=()=>{const m=$("filterMonth").value||monthISO(new Date());const [y,mo]=m.split("-").map(Number);calCurrent=new Date(y,mo-1,1);if(historyDayISO)calSelectedISO=historyDayISO;showView("month");renderCalendar();renderMonth();renderDayDetails();};
+  $("btnHistoryToMonth").onclick=()=>{const m=$("filterMonth").value||monthISO(new Date());const [y,mo]=m.split("-").map(Number);if(historyDayISO)calSelectedISO=historyDayISO;showView("month");showMonth(new Date(y,mo-1,1));};
 
   // Quitar filtro día en historial
   $("btnClearDayFilter").onclick=()=>{historyDayISO=null;renderList();};
@@ -1218,41 +1224,122 @@ function highlightRecentExpense(){
   row.classList.add("is-recent-expense");
   setTimeout(()=>row.classList.remove("is-recent-expense"),1200);
 }
+function dayLabel(iso){
+  const today=todayISO(), yesterday=parseCivilDate(today);
+  yesterday.setUTCDate(yesterday.getUTCDate()-1);
+  if(iso===today) return "Hoy";
+  if(iso===yesterday.toISOString().slice(0,10)) return "Ayer";
+  const text=parseCivilDate(iso).toLocaleDateString("es-AR",{weekday:"long",day:"numeric",month:"long",timeZone:"UTC"}).replace(",","");
+  const label=text.charAt(0).toUpperCase()+text.slice(1);
+  return iso.slice(0,4)===today.slice(0,4)?label:`${label} de ${Number(iso.slice(0,4))}`;
+}
+function monthLabel(month){
+  return parseCivilDate(month).toLocaleDateString("es-AR",{month:"long",year:"numeric",timeZone:"UTC"});
+}
+// Los centavos van siempre con dos cifras: 0,50 y no 0,5.
+function fmtMoney(amount){
+  return Number.isInteger(amount)?fmtNum(amount):Number(amount).toLocaleString("es-AR",{minimumFractionDigits:2,maximumFractionDigits:2});
+}
+function amountText(currency,amount){
+  return Number.isFinite(amount)?`${currency} ${fmtMoney(amount)}`:"—";
+}
+function amountHtml(currency,amount){
+  return Number.isFinite(amount)?`<small>${escapeHtml(currency)}</small> ${fmtMoney(amount)}`:"—";
+}
+// Suma solo lo que tiene conversión. Devuelve null si no hay ningún importe conocido.
+function sumKnown(items,field){
+  const known=items.filter(g=>g[field]!=null);
+  return known.length?round2(known.reduce((sum,g)=>sum+Number(g[field]),0)):null;
+}
+function renderExpense(g,isOpen){
+  const id=escapeHtml(g.id), other=g.currency==="ARS"?"USD":"ARS";
+  const equivalent=g[other.toLowerCase()];
+  const meta=[g.method,g.note].filter(Boolean).map(escapeHtml).join(" · ");
+  return `<li class="item"><details class="expense${/\n/.test(g.note)||meta.length>40?" longMeta":""}" name="expense" data-id="${id}" ${isOpen?"open":""}>
+    <summary>
+      <strong class="expenseName">${escapeHtml(g.category)}</strong>
+      <strong class="expenseAmount money">${amountHtml(g.currency,g.amount)}</strong>
+      ${meta?`<span class="expenseMeta muted">${meta}</span>`:""}
+      ${isPending(g)?'<span class="expenseEquivalent muted pendingConversion">Sin convertir</span>':`<span class="expenseEquivalent muted">${amountText(other,equivalent)}</span>`}
+    </summary>
+    <div class="expenseDetail">
+      ${isPending(g)?expenseConversion(g):`<div class="muted">${quoteLabel(g.frozen)}</div>`}
+      <div class="actions"><button class="ghost" data-edit="${id}">Editar</button><button class="ghost" data-del="${id}">Borrar</button></div>
+    </div>
+  </details></li>`;
+}
+function countText(count,singular,plural){
+  return `${fmtNum(count)} ${count===1?singular:plural}`;
+}
+// Total en pesos, equivalente y aviso de pendientes. Lo usan Historial y Mes.
+function fillTotal(prefix,items){
+  const count=countText(items.length,"gasto","gastos"), usd=sumKnown(items,"usd");
+  $(`${prefix}TotalAmount`).innerHTML=amountHtml("ARS",sumKnown(items,"ars"));
+  $(`${prefix}TotalMeta`).textContent=usd===null?count:`Equivale a ${amountText("USD",usd)} · ${count}`;
+  markPartialTotals(`${prefix}Pending`,items.filter(isPending).length);
+}
+function dayTotalText(items){
+  const total=items.length>1?sumKnown(items,"ars"):null;
+  return total===null?"":`${items.some(g=>g.ars==null)?"Parcial: ":""}${amountText("ARS",total)}`;
+}
+function bindExpenseActions(host){
+  host.querySelectorAll("button[data-edit]").forEach(b=>b.onclick=()=>editGasto(b.getAttribute("data-edit")));
+  host.querySelectorAll("button[data-del]").forEach(b=>b.onclick=()=>deleteGasto(b.getAttribute("data-del")));
+}
+function renderHistoryTotal(items,month,text){
+  $("historyTotal").hidden=!items.length;
+  $("btnClearDayFilter").hidden=!historyDayISO;
+  if(!items.length) return;
+  const day=historyDayISO&&dayLabel(historyDayISO);
+  $("historyTotalLabel").textContent=text?"Total de la búsqueda"
+    :day?`Gastos de ${day.charAt(0).toLowerCase()+day.slice(1)}`
+    :month?`Gastos de ${monthLabel(month)}`:"Todos los gastos";
+  fillTotal("history",items);
+}
+function renderHistoryEmpty(visible,month,text){
+  $("listEmpty").hidden=visible;
+  if(visible) return;
+  const button=$("btnListEmpty");
+  if(text){
+    $("listEmptyText").textContent="Ningún gasto coincide con la búsqueda.";
+    button.textContent="Borrar búsqueda";
+    button.onclick=()=>{$("filterText").value="";renderList();$("filterText").focus();};
+    return;
+  }
+  $("listEmptyText").textContent=!gastos.length?"Todavía no cargaste ningún gasto."
+    :historyDayISO?"No hay gastos en este día."
+    :`No hay gastos en ${monthLabel(month)}.`;
+  button.textContent="Agregar gasto";
+  button.onclick=()=>showView("add");
+}
 function renderList(){
   const month=$("filterMonth").value, text=($("filterText").value||"").toLowerCase().trim();
   const filtered=gastos.filter(g=>{
     const inMonth=month?(g.date&&g.date.startsWith(month)):true;
-    const hay=`${g.category} ${g.method} ${g.note}`.toLowerCase();
+    const hay=`${g.category} ${g.method||""} ${g.note||""}`.toLowerCase();
     const okText=text?hay.includes(text):true;
     const inDay=historyDayISO?(g.date===historyDayISO):true;
     return inMonth&&okText&&inDay;
   });
-  const ul=$("list"); ul.innerHTML="";
-  $("listEmpty").style.display=filtered.length?"none":"";
-  filtered.forEach(g=>{
-    const li=document.createElement("li"); li.className="item";
-    li.innerHTML=`<div class="itemTop"><div>
-      <strong>${escapeHtml(g.category)}</strong>
-      <div class="muted">${escapeHtml(g.date)} • ${g.method?escapeHtml(g.method):"—"} • ${formatAmount(g.currency,g.amount)}</div>
-      ${expenseConversion(g)}
-      ${g.note?`<div class="muted">${escapeHtml(g.note)}</div>`:""}
-    </div>
-    <div class="actions"><button class="ghost" data-edit="${escapeHtml(g.id)}">Editar</button><button class="ghost" data-del="${escapeHtml(g.id)}">Borrar</button></div></div>`;
-    ul.appendChild(li);
-  });
-  ul.querySelectorAll("button[data-edit]").forEach(b=>b.onclick=()=>editGasto(b.getAttribute("data-edit")));
-  ul.querySelectorAll("button[data-del]").forEach(b=>b.onclick=()=>deleteGasto(b.getAttribute("data-del")));
+  const host=$("list");
+  const openId=host.querySelector("details[open]")?.dataset.id;
+  // Dentro de cada día se conserva el orden de carga: primero el más nuevo.
+  const days=new Map();
+  for(const g of filtered){
+    if(!days.has(g.date)) days.set(g.date,[]);
+    days.get(g.date).push(g);
+  }
+  host.innerHTML=[...days].sort(([a],[b])=>b.localeCompare(a)).map(([date,items])=>{
+    const total=dayTotalText(items);
+    return `<section class="expenseDay">
+      <h3><span>${escapeHtml(dayLabel(date))}</span>${total?`<span class="money">${total}</span>`:""}</h3>
+      <ul class="list">${items.map(g=>renderExpense(g,g.id===openId)).join("")}</ul>
+    </section>`;
+  }).join("");
+  bindExpenseActions(host);
 
-  if(historyDayISO){
-    $("dayFilterBar").style.display="";
-    $("dayFilterText").textContent=historyDayISO;
-    const dayItems=gastos.filter(g=>g.date===historyDayISO);
-    const tARS=round2(dayItems.reduce((s,g)=>s+(Number(g.ars)||0),0));
-    const tUSD=round2(dayItems.reduce((s,g)=>s+(Number(g.usd)||0),0));
-    $("dayFilterARS").textContent=fmtARS(tARS);
-    $("dayFilterUSD").textContent=fmtUSD(tUSD);
-    markPartialTotals("historyPending",dayItems.filter(g=>g.ars===null||g.usd===null).length);
-  }else $("dayFilterBar").style.display="none";
+  renderHistoryTotal(filtered,month,text);
+  renderHistoryEmpty(!!filtered.length,month,text);
   highlightRecentExpense();
 }
 
@@ -1273,141 +1360,110 @@ function renderCalendar(){
       monthFlashTimer=setTimeout(()=>heading.classList.remove("is-month-changed"),420);
     }
   }
-  $("calSelected").textContent=calSelectedISO;
+  $("calToday").hidden=mk===todayISO().slice(0,7)&&calSelectedISO===todayISO();
 
   const y=calCurrent.getFullYear(), mo=calCurrent.getMonth();
   const first=new Date(y,mo,1), last=new Date(y,mo+1,0), dim=last.getDate();
   const mondayIndex=(first.getDay()+6)%7;
 
-  const totalsByDay=new Map();
+  const expensesByDay=new Map();
   for(const g of gastos){
-    if(!g.date||!g.date.startsWith(mk)) continue;
-    const cur=totalsByDay.get(g.date)||{usd:0,count:0,pendingUSD:0};
-    cur.usd+=Number(g.usd)||0; cur.count+=1; cur.pendingUSD+=Number(g.usd===null);
-    totalsByDay.set(g.date,cur);
+    if(!g.date?.startsWith(mk)) continue;
+    if(!expensesByDay.has(g.date)) expensesByDay.set(g.date,[]);
+    expensesByDay.get(g.date).push(g);
   }
+  const monthEvents=eventos.filter(e=>e.date?.startsWith(mk));
+  $("calLegend").hidden=!monthEvents.length;
 
-  const eventsByDay=new Set();
-  for(const e of eventos){
-    if(!e.date||!e.date.startsWith(mk)) continue;
-    eventsByDay.add(e.date);
-  }
-
-  const names=["L","M","M","J","V","S","D"];
-  let html=`<div class="calGridHeader">${names.map(n=>`<div class="muted" style="text-align:center;">${n}</div>`).join("")}</div>`;
-  html+=`<div class="calGridDays">`;
-  for(let i=0;i<mondayIndex;i++) html+=`<div style="height:54px;"></div>`;
+  let html=`<div class="calGrid calWeekdays" aria-hidden="true">${[..."LMMJVSD"].map(n=>`<span>${n}</span>`).join("")}</div><div class="calGrid">`;
   for(let day=1;day<=dim;day++){
-    const iso=`${y}-${String(mo+1).padStart(2,"0")}-${String(day).padStart(2,"0")}`;
-    const has=totalsByDay.get(iso);
-    const hasEvent=eventsByDay.has(iso);
-    const sel=iso===calSelectedISO;
-    html+=`<button class="calDayBtn ${sel?"sel":""}" data-iso="${iso}">
-      <div class="dotRow"><div style="font-weight:800;">${day}</div>${has?`<span class="dot" title="Hay gastos"></span>`:""}${hasEvent?`<span class="dotEvent" title="Hay eventos"></span>`:""} </div>
-      ${has?`<div class="muted" style="font-size:11px;" ${has.pendingUSD?'title="Faltan conversiones a USD"':""}>${has.count} • USD ${has.pendingUSD===has.count?"—":fmtNum(round2(has.usd))}${has.pendingUSD&&has.pendingUSD<has.count?"+":""}</div>`:`<div class="muted" style="font-size:11px;">—</div>`}
+    const iso=`${mk}-${String(day).padStart(2,"0")}`;
+    const items=expensesByDay.get(iso)||[], ars=sumKnown(items,"ars");
+    const events=monthEvents.filter(e=>e.date===iso).length;
+    const label=[dayLabel(iso),
+      items.length?countText(items.length,"gasto","gastos"):"sin gastos",
+      ars===null?"":amountText("ARS",ars),
+      items.some(g=>g.ars==null)?"falta convertir":"",
+      events?countText(events,"evento","eventos"):""].filter(Boolean).join(", ");
+    html+=`<button type="button" class="calDay" data-iso="${iso}" aria-label="${label}" aria-pressed="${iso===calSelectedISO}"
+      ${iso===todayISO()?'aria-current="date"':""} ${day===1?`style="grid-column-start:${mondayIndex+1}"`:""}>
+      <strong>${day}</strong>${items.length?`<span>${ars===null?"USD":fmtCompact(ars)+(items.some(g=>g.ars==null)?"+":"")}</span>`:""}${events?'<i class="dotEvent"></i>':""}
     </button>`;
   }
-  html+=`</div>`;
-  $("calendarGrid").innerHTML=html;
-  $("calendarGrid").querySelectorAll("button[data-iso]").forEach(btn=>{
-    btn.onclick=()=>{calSelectedISO=btn.getAttribute("data-iso");renderCalendar();renderDayDetails();};
+  const grid=$("calendarGrid");
+  grid.innerHTML=html+"</div>";
+  grid.querySelectorAll("button[data-iso]").forEach(btn=>{
+    btn.onclick=()=>{
+      calSelectedISO=btn.dataset.iso;
+      grid.querySelectorAll("button[data-iso]").forEach(b=>b.setAttribute("aria-pressed",b===btn));
+      $("calToday").hidden=calSelectedISO===todayISO();
+      renderDayDetails();
+    };
   });
 }
+// En la celda no entra el importe completo: 34.700 se muestra como 35k.
+function fmtCompact(amount){
+  if(amount<999.5) return fmtNum(Math.round(amount));
+  const [divisor,unit]=amount<999500?[1e3,"k"]:[1e6,"M"], value=amount/divisor;
+  return value.toLocaleString("es-AR",{maximumFractionDigits:value<9.95?1:0,useGrouping:false})+unit;
+}
+function showMonth(date){
+  calCurrent=date;
+  renderCalendar();
+  renderMonth();
+  renderDayDetails();
+}
 function renderDayDetails(){
-  const iso=calSelectedISO;
-  $("calSelected").textContent=iso;
-  const items=gastos.filter(g=>g.date===iso).sort((a,b)=>new Date(a.createdAt)-new Date(b.createdAt));
-  const tARS=round2(items.reduce((s,g)=>s+(Number(g.ars)||0),0));
-  const tUSD=round2(items.reduce((s,g)=>s+(Number(g.usd)||0),0));
-  $("dayTotalARS").textContent=fmtARS(tARS);
-  $("dayTotalUSD").textContent=fmtUSD(tUSD);
-  markPartialTotals("dayPending",items.filter(g=>g.ars===null||g.usd===null).length);
-  const ul=$("dayList"); ul.innerHTML="";
-  $("dayEmpty").style.display=items.length?"none":"";
-  items.forEach(g=>{
-    const time=g.createdAt?new Date(g.createdAt).toLocaleTimeString("es-AR",{hour:"2-digit",minute:"2-digit"}):"—";
-    const li=document.createElement("li"); li.className="item";
-    li.innerHTML=`<div class="itemTop"><div>
-      <strong>${escapeHtml(g.category)}</strong>
-      <div class="muted">${time} • ${g.method?escapeHtml(g.method):"—"} • ${formatAmount(g.currency,g.amount)}</div>
-      ${expenseConversion(g)}
-      ${g.note?`<div class="muted">${escapeHtml(g.note)}</div>`:""}
-    </div></div>`;
-    ul.appendChild(li);
-  });
-
-  const dayEvents=eventos.filter(e=>e.date===iso);
-  const ulE=$("dayEventsList"); ulE.innerHTML="";
-  $("dayEventsEmpty").style.display=dayEvents.length?"none":"";
-  dayEvents.forEach(e=>{
-    const li=document.createElement("li"); li.className="item";
-    li.innerHTML=`<div class="itemTop"><div><strong>${escapeHtml(e.description)}</strong><div class="muted">${escapeHtml(e.time||"")}</div></div></div>`;
-    ulE.appendChild(li);
-  });
+  const iso=calSelectedISO, inMonth=iso.startsWith(monthKeyFromDate(calCurrent));
+  const items=inMonth?gastos.filter(g=>g.date===iso):[];
+  const dayEvents=inMonth?eventos.filter(e=>e.date===iso):[];
+  const host=$("dayList"), openId=host.querySelector("details[open]")?.dataset.id;
+  $("calSelected").textContent=inMonth?dayLabel(iso):"";
+  $("dayTotal").textContent=dayTotalText(items);
+  $("dayEmpty").hidden=items.length>0||dayEvents.length>0;
+  $("dayEmpty").textContent=inMonth?"No hay gastos ni eventos en este día.":"Tocá un día para ver sus gastos.";
+  host.innerHTML=items.map(g=>renderExpense(g,g.id===openId)).join("");
+  bindExpenseActions(host);
+  $("dayEventsList").innerHTML=dayEvents.map(e=>`<li class="item dayEvent"><span class="dotEvent" aria-hidden="true"></span>
+    <strong>${escapeHtml(e.description)}</strong><span class="muted">${escapeHtml(e.time||"")}</span></li>`).join("");
+  $("btnDayToHistory").hidden=!items.length;
 }
 
 // Resumen mes
+function shareText(part,total){
+  const share=total>0?part/total*100:0;
+  if(share>0&&share<1) return "<1%";
+  if(share>99&&share<100) return ">99%";
+  return `${Math.round(share)}%`;
+}
+function renderBars(items){
+  const groups=new Map();
+  for(const g of items){
+    const name=monthGroup==="method"?g.method||"Sin método":g.category||"Otros";
+    if(!groups.has(name)) groups.set(name,[]);
+    groups.get(name).push(g);
+  }
+  const rows=[...groups].map(([name,list])=>({name,ars:sumKnown(list,"ars")})).sort((a,b)=>(b.ars??-1)-(a.ars??-1));
+  const max=rows[0]?.ars||0, total=sumKnown(items,"ars")||0;
+  const bars=list=>`<ul class="barList">${list.map(({name,ars})=>`<li>
+    <strong>${escapeHtml(name)}</strong><span class="money">${ars===null?'<span class="pendingConversion">Sin convertir</span>':amountHtml("ARS",ars)}</span>
+    ${ars===null?"":`<span class="bar" aria-hidden="true"><i style="width:${max?ars/max*100:0}%"></i></span><span class="muted money">${escapeHtml(shareText(ars,total))}</span>`}
+  </li>`).join("")}</ul>`;
+  // Con siete se muestran todas: no vale la pena esconder una sola.
+  const visible=rows.length>7?6:rows.length, rest=rows.slice(visible);
+  $("monthBars").innerHTML=bars(rows.slice(0,visible))
+    +(rest.length?`<details class="moreBars"><summary>Ver ${rest.length} más</summary>${bars(rest)}</details>`:"");
+}
 function renderMonth(){
   const mk=monthKeyFromDate(calCurrent);
-  const list=gastos.filter(g=>g.date&&g.date.startsWith(mk));
+  const items=gastos.filter(g=>g.date?.startsWith(mk));
+  $("monthTotal").hidden=$("monthBreakdown").hidden=!items.length;
+  $("monthEmpty").hidden=items.length>0;
+  $("monthEmptyText").textContent=`No hay gastos en ${monthLabel(mk)}.`;
+  fillTotal("month",items);
+  document.querySelectorAll("[data-month-group]").forEach(button=>button.setAttribute("aria-pressed",button.dataset.monthGroup===monthGroup));
+  renderBars(items);
   renderMonthlySummary("monthSummary",mk);
-
-  const byCat=new Map();
-  for(const g of list){
-    if(g.usd===null) continue;
-    const k=g.category||"Otros";
-    byCat.set(k,(byCat.get(k)||0)+(Number(g.usd)||0));
-  }
-  const rank=[...byCat.entries()].sort((a,b)=>b[1]-a[1]);
-
-  // Gráfico de torta por categoría
-  const totalCatUsd=rank.reduce((s,[,v])=>s+v,0);
-  const chartColors=['#87F1D4','#BEA3FF','#FFC36C','#FFA7BA','#8AC5FF','#D0F785','#9287FF','#54D3B5','#F09554','#C1C4D8'];
-  const svgEl=$("catChart"), legendEl=$("catChartLegend");
-  $("catChartEmpty").textContent=list.length?"Todavía no hay montos en USD para graficar.":"No hay datos para ese mes.";
-  $("catChartEmpty").style.display=rank.length?"none":"";
-  if(svgEl) svgEl.style.display=rank.length?"":"none";
-  if(rank.length && svgEl){
-    const R=55,C=70,STROKE=20,circumference=2*Math.PI*R;
-    let acc=0;
-    let svgHtml=`<circle cx="${C}" cy="${C}" r="${R}" fill="none" stroke="rgba(255,255,255,.08)" stroke-width="${STROKE}"/>`;
-    rank.forEach(([cat,usd],i)=>{
-      const frac=totalCatUsd>0?usd/totalCatUsd:0;
-      const dash=frac*circumference, gap=circumference-dash;
-      const offset=-acc*circumference;
-      const color=chartColors[i%chartColors.length];
-      svgHtml+=`<circle cx="${C}" cy="${C}" r="${R}" fill="none" stroke="${color}" stroke-width="${STROKE}" stroke-dasharray="${dash} ${gap}" stroke-dashoffset="${offset}" transform="rotate(-90 ${C} ${C})"/>`;
-      acc+=frac;
-    });
-    svgEl.innerHTML=svgHtml;
-    if(legendEl) legendEl.innerHTML=rank.map(([cat,usd],i)=>{
-      const color=chartColors[i%chartColors.length];
-      const pct=totalCatUsd>0?Math.round(usd/totalCatUsd*100):0;
-      return `<div style="display:flex;align-items:center;gap:8px;font-size:13px;"><span style="width:10px;height:10px;border-radius:50%;background:${color};display:inline-block;flex-shrink:0;"></span><span style="flex:1;">${escapeHtml(cat)}</span><span class="muted">${pct}%</span></div>`;
-    }).join("");
-  } else {
-    if(svgEl) svgEl.innerHTML="";
-    if(legendEl) legendEl.innerHTML="";
-  }
-
-  const ul=$("catRank"); ul.innerHTML=""; $("catEmpty").style.display=rank.length?"none":"";
-  $("catEmpty").textContent=list.length?"Todavía no hay montos en USD para comparar.":"No hay datos para ese mes.";
-  rank.forEach(([cat,usd])=>{const li=document.createElement("li"); li.className="item";
-    li.innerHTML=`<div class="itemTop"><div><strong>${escapeHtml(cat)}</strong></div><div class="pill">${fmtUSD(round2(usd))}</div></div>`; ul.appendChild(li);});
-
-  const byMethod=new Map();
-  for(const g of list){
-    const k=g.method||"—";
-    const cur=byMethod.get(k)||{ars:null,usd:null};
-    if(g.ars!=null) cur.ars=(cur.ars??0)+Number(g.ars);
-    if(g.usd!=null) cur.usd=(cur.usd??0)+Number(g.usd);
-    byMethod.set(k,cur);
-  }
-  const mRank=[...byMethod.entries()].sort((a,b)=>b[1].usd-a[1].usd);
-  const ulM=$("methodRank"); ulM.innerHTML=""; $("methodEmpty").style.display=mRank.length?"none":"";
-  mRank.forEach(([m,t])=>{const li=document.createElement("li"); li.className="item";
-    li.innerHTML=`<div class="itemTop"><div><strong>${escapeHtml(m)}</strong></div><div class="row" style="gap:8px;">
-      <span class="pill">USD ${t.usd===null?"—":fmtNum(round2(t.usd))}</span><span class="pill">ARS ${t.ars===null?"—":fmtNum(round2(t.ars))}</span></div></div>`; ulM.appendChild(li);});
 }
 
 // Export CSV
@@ -2057,7 +2113,7 @@ function renderFechasImpList(){
   $("fechasImpEmpty").style.display=fechasImp.length?"none":"";
   fechasImp.forEach(f=>{
     const li=document.createElement("li");li.className="item";
-    li.innerHTML=`<div class="itemTop"><div><strong>${escapeHtml(f.description)}</strong><div class="muted">${escapeHtml(f.date)}</div></div><div class="actions"><button class="ghost" data-editfimp="${escapeHtml(f.id)}">Editar</button><button class="ghost" data-delfimp="${escapeHtml(f.id)}">Borrar</button></div></div>`;
+    li.innerHTML=`<div class="itemTop"><div><strong>${escapeHtml(f.description)}</strong><div class="muted">${escapeHtml(dayLabel(f.date))}</div></div><div class="actions"><button class="ghost" data-editfimp="${escapeHtml(f.id)}">Editar</button><button class="ghost" data-delfimp="${escapeHtml(f.id)}">Borrar</button></div></div>`;
     ul.appendChild(li);
   });
   ul.querySelectorAll("button[data-editfimp]").forEach(b=>b.onclick=()=>editFechaImp(b.getAttribute("data-editfimp")));
