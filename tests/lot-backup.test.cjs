@@ -137,6 +137,23 @@ test("backup validation rejects external URLs, invalid JPEGs, excessive dimensio
   }
 });
 
+test("a backup keeps one photo per color and rejects malformed ones", async () => {
+  const original = parse([lot]);
+  const photo = {id:"black",blob:new Blob([bytes],{type:"image/jpeg"})};
+  original.rentabilidad[0].fotosColor = [{color:"Negro",foto:photo}];
+  const exported = await sandbox.GastosStorage.exportPhotos(original);
+  const restored = sandbox.GastosStorage.parseBackup(JSON.stringify(exported));
+  assert.equal(original.rentabilidad[0].fotosColor[0].foto,photo);
+  assert.deepEqual(restored.rentabilidad,[{...lot,fotosColor:[{color:"Negro",foto:jpeg}]}]);
+  const entry = {color:"Negro",foto:jpeg};
+  for(const fotosColor of [
+    null, {}, [null], [{color:"Negro"}], [{color:" ",foto:jpeg}], [{color:3,foto:jpeg}], [entry,entry],
+    [{color:"Negro",foto:"https://example.org/x.jpg"}], ["a","b","c","d","e"].map(color => ({color,foto:jpeg}))
+  ]){
+    assert.throws(() => parse([{...lot,fotosColor}]),/rentabilidad 1, fotos por color/);
+  }
+});
+
 test("a sale may have a photo, color and size even when its lot has no gallery", async () => {
   const entry = {...sale,color:"Negro",talle:"L"};
   const original = parse([{...lot,ventas:[entry]}]);
