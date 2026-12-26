@@ -154,6 +154,26 @@ test("a backup keeps one photo per color and rejects malformed ones", async () =
   }
 });
 
+test("a backup keeps how a photo was moved and zoomed without cropping it", async () => {
+  const encuadre = {x:0.25,y:1,zoom:2.5};
+  const photo = {id:"black",blob:new Blob([bytes],{type:"image/jpeg"}),encuadre};
+  const original = parse([lot]);
+  original.rentabilidad[0].fotosColor = [{color:"Negro",foto:photo}];
+  original.rentabilidad[0].ventas[0].foto = photo;
+  const exported = await sandbox.GastosStorage.exportPhotos(original);
+  const framed = {jpeg,encuadre};
+  const restored = sandbox.GastosStorage.parseBackup(JSON.stringify(exported));
+  assert.deepEqual(restored.rentabilidad,[{...lot,fotosColor:[{color:"Negro",foto:framed}],ventas:[{...sale,foto:framed}]}]);
+  assert.equal(JSON.stringify(await sandbox.GastosStorage.exportPhotos(restored)),JSON.stringify(restored));
+  for(const foto of [
+    {jpeg}, {encuadre}, {...framed,extra:1}, {jpeg:"https://example.org/x.jpg",encuadre}, {jpeg,encuadre:null},
+    {jpeg,encuadre:{x:0,y:0}}, {jpeg,encuadre:{...encuadre,x:-1}}, {jpeg,encuadre:{...encuadre,y:"1"}},
+    {jpeg,encuadre:{...encuadre,zoom:0.5}}, {jpeg,encuadre:{...encuadre,zoom:5}}
+  ]){
+    assert.throws(() => parse([{...lot,fotosColor:[{color:"Negro",foto}]}]),/rentabilidad 1, fotos por color/);
+  }
+});
+
 test("a sale may have a photo, color and size even when its lot has no gallery", async () => {
   const entry = {...sale,color:"Negro",talle:"L"};
   const original = parse([{...lot,ventas:[entry]}]);
