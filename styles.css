@@ -1061,25 +1061,26 @@ body[data-storage="loading"] main{ visibility:hidden; }
   line-height:21px;
   box-shadow:0 1px 7px #0004;
 }
-#salePhotoSelection {
-  display:flex;
-  align-items:center;
-  justify-content:space-between;
-  gap:10px;
-  margin-top:12px;
-  padding-top:12px;
-  border-top:1px solid var(--stroke);
-}
-#salePhotoPreview {
-  display:block;
-  padding:0;
-  width:112px;
-  height:100px;
+#photoFrame {
+  width:min(240px,100%);
+  aspect-ratio:1;
+  margin:0 auto;
   overflow:hidden;
-  border-radius:12px;
+  border:2px solid var(--accent);
+  border-radius:20px;
+  background:var(--bg0);
+  cursor:grab;
+  touch-action:none;
+  user-select:none;
 }
-#salePhotoPreview img { display:block; width:100%; height:100%; object-fit:contain; }
+#photoFrame:active { cursor:grabbing; }
+#photoFrame img { display:block; width:100%; height:100%; object-fit:cover; pointer-events:none; }
+#salePhotoSelection p { text-align:center; }
+.photoZoomRow { display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:10px; margin-bottom:12px; }
+.photoZoomRow label { margin:0; }
+.photoZoomRow input { min-height:44px; padding:0; border:0; background:none; accent-color:var(--accent); }
 #btnClearSalePhoto { width:auto; color:var(--danger); }
+#editViewed { margin-top:12px; color:var(--accent); }
 .saleVariant { display:flex; flex-wrap:wrap; gap:6px; margin:6px 0 3px; }
 .saleVariant span {
   padding:4px 10px;
@@ -1128,7 +1129,8 @@ body[data-storage="loading"] main{ visibility:hidden; }
 }
 button.colorPhoto { color:var(--accent); border-color:var(--tint); background:var(--highlight); }
 .colorPhoto:has(img) { border-style:solid; }
-.colorPhoto img { display:block; width:100%; height:100%; object-fit:cover; }
+.colorPhoto:has(img) { position:relative; }
+.colorPhoto img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
 .colorPhoto .icon { width:20px; height:20px; }
 span.colorPhoto .icon { display:none; }
 .variantRow.is-out .variantColor { color:var(--muted); font-weight:500; }

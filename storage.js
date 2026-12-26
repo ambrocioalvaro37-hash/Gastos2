@@ -17,6 +17,7 @@
   const photoLimit = 12;
   const photoMaxSide = 1280;
   const photoMaxBytes = 300 * 1024;
+  const photoMaxZoom = 4;
   const photoPrefix = "data:image/jpeg;base64,";
   const listeners = new Set();
   let databasePromise, readyPromise, channel;
@@ -141,6 +142,19 @@
     return Number.isSafeInteger(value) && value>0;
   }
 
+  // Una foto movida o acercada se exporta como {jpeg, encuadre}. Las demás, solo como JPEG.
+  function framing(value,field){
+    const ratio = number => Number.isFinite(number) && number>=0 && number<=1;
+    check(value && Object.keys(value).length===3 && ratio(value.x) && ratio(value.y)
+      && Number.isFinite(value.zoom) && value.zoom>=1 && value.zoom<=photoMaxZoom,field);
+  }
+  function checkPhoto(photo,field){
+    if(text(photo)) return checkPhotoUrl(photo,field);
+    check(photo && Object.keys(photo).length===2,field);
+    framing(photo.encuadre,field);
+    checkPhotoUrl(photo.jpeg,field);
+  }
+
   // El respaldo lleva JPEG incrustados. Nunca se descarga una URL de la copia.
   function checkPhotoUrl(url,field){
     check(text(url) && url.startsWith(photoPrefix)
@@ -173,16 +187,19 @@
     invalid(field);
   }
 
-  function localPhoto(url){
+  function localPhoto(photo){
+    const url = photo.jpeg ?? photo;
     const bytes = atob(url.slice(photoPrefix.length));
     const buffer = new Uint8Array(bytes.length);
     for(let i=0;i<bytes.length;i++) buffer[i] = bytes.charCodeAt(i);
-    return {id:crypto.randomUUID(),blob:new Blob([buffer],{type:"image/jpeg"})};
+    const local = {id:crypto.randomUUID(),blob:new Blob([buffer],{type:"image/jpeg"})};
+    if(photo.encuadre) local.encuadre = photo.encuadre;
+    return local;
   }
 
   async function exportPhoto(photo,field){
-    if(text(photo)){
-      checkPhotoUrl(photo,field);
+    if(text(photo) || photo?.jpeg!==undefined){
+      checkPhoto(photo,field);
       return photo;
     }
     check(photo?.blob instanceof Blob && photo.blob.type==="image/jpeg" && photo.blob.size<=photoMaxBytes,field);
@@ -190,7 +207,10 @@
     let binary = "";
     for(let i=0;i<bytes.length;i+=8192) binary += String.fromCharCode(...bytes.subarray(i,i+8192));
     checkJpeg(binary,field);
-    return photoPrefix+btoa(binary);
+    const jpeg = photoPrefix+btoa(binary);
+    if(!photo.encuadre) return jpeg;
+    framing(photo.encuadre,field);
+    return {jpeg,encuadre:photo.encuadre};
   }
 
   async function exportPhotos(backup){
@@ -256,7 +276,7 @@
     for(const entry of value){
       check(object(entry) && nonempty(entry.color) && !seen.has(entry.color),field);
       seen.add(entry.color);
-      checkPhotoUrl(entry.foto,field);
+      checkPhoto(entry.foto,field);
     }
   }
 
@@ -264,7 +284,7 @@
     check(nonempty(value.nombre) && date(value.fechaCompra) && positive(value.costo) && currency(value.costoCurrency),field);
     if(Object.hasOwn(value,"fotos")){
       check(Array.isArray(value.fotos) && value.fotos.length<=photoLimit,`${field}, fotos`);
-      for(const photo of value.fotos) checkPhotoUrl(photo,`${field}, fotos`);
+      for(const photo of value.fotos) checkPhoto(photo,`${field}, fotos`);
     }
     if(value.variantes!==undefined) variants(value.variantes,`${field}, colores y talles`,value.cantidad ?? 1);
     if(value.fotosColor!==undefined) colorPhotos(value.fotosColor,`${field}, fotos por color`,value.cantidad ?? 1);
@@ -287,7 +307,7 @@
       check(quantity(entry.cantidad) && entry.cantidad<=remaining && optional(entry.descripcion,text),saleField);
       check(entry.color===undefined || text(entry.color),`${saleField}, color`);
       check(entry.talle===undefined || text(entry.talle),`${saleField}, talle`);
-      if(entry.foto!==undefined) checkPhotoUrl(entry.foto,`${saleField}, foto`);
+      if(entry.foto!==undefined) checkPhoto(entry.foto,`${saleField}, foto`);
       remaining -= entry.cantidad;
       return sale(entry,saleField,legacy,true);
     });
@@ -590,7 +610,7 @@
   }
 
   globalThis.GastosStorage = {
-    photoLimit,photoMaxSide,photoMaxBytes,exportPhotos,
+    photoLimit,photoMaxSide,photoMaxBytes,photoMaxZoom,exportPhotos,
     open:read,read,update,updateRates,parseBackup,restore,undo,previous,subscribe,legacyBackup,legacyChanged,legacyRaw:rawLegacy
   };
 })();

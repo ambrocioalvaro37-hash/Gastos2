@@ -5,7 +5,7 @@
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png"/>
 <link rel="apple-touch-icon" href="icon-192.png"/>
 <link rel="preload" href="fonts/dm-sans.woff2" as="font" type="font/woff2" crossorigin/>
-<link rel="stylesheet" href="styles.css?v=22"/>
+<link rel="stylesheet" href="styles.css?v=23"/>
 <title>Gastos ARS/USD</title>
 </head>
 <body data-storage="loading">
@@ -84,7 +84,7 @@
       <details><summary>¿Qué dólar usa cada gasto?</summary><p>Elegí compra o venta al cargar el gasto. La app conserva la cotización de esa fecha. Si falta, podés completarla desde Historial.</p></details>
       <details><summary>¿Dónde veo cuánto me queda?</summary><p>En Ingresos, el saldo acumulado suma tus ingresos y resta tus gastos hasta hoy, por moneda. En Dinero disponible manual podés indicar el saldo que tenés hoy.</p></details>
       <details><summary>¿Cómo vendo parte de un lote?</summary><p>En Stock, cargá la cantidad, el costo de toda la mercadería y el envío por separado. Tocá Vender y elegí las unidades y el precio de cada una. Sumá el cobro a Ingresos solo si todavía no lo registraste.</p></details>
-      <details><summary>¿Cómo agrego fotos a un producto?</summary><p>En Stock, tocá Agregar fotos o Editar fotos en el producto. Usá la cámara o elegí imágenes de la galería. Tocá una foto para ampliarla y elegirla como portada. Para poner una foto en cada color, tocá la cámara al lado del color. En Vender, elegí la foto de la unidad vendida, su color y su talle. Podés cambiarlos en Vendidos desde Editar detalle. Las fotos se guardan en tu dispositivo y en las copias de seguridad.</p></details>
+      <details><summary>¿Cómo agrego fotos a un producto?</summary><p>En Stock, tocá Agregar fotos o Editar fotos en el producto. Usá la cámara o elegí imágenes de la galería. Tocá una foto para ampliarla y elegirla como portada. Para poner una foto en cada color, tocá la cámara al lado del color. Para centrarla o acercarla, tocá la foto y elegí Mover, cambiar o quitar. En Vender, elegí la foto de la unidad vendida, su color y su talle. Podés cambiarlos en Vendidos desde Editar detalle. Las fotos se guardan en tu dispositivo y en las copias de seguridad.</p></details>
       <details><summary>¿Cómo guardo una copia?</summary><p>Tocá el ícono de perfil de arriba y elegí Exportar. Guardá el archivo en un lugar seguro para recuperar los datos desde Importar.</p></details>
     </div>
   </dialog>
@@ -455,6 +455,7 @@
     <button type="button" id="makeCover">Usar de portada</button>
     <button type="button" id="nextPhoto" aria-label="Foto siguiente">›</button>
   </div>
+  <button type="button" class="ghost" id="editViewed" hidden>Mover, cambiar o quitar</button>
 </dialog>
 
 <dialog class="card rentDialog" id="rentQuantityDialog" aria-labelledby="rentQuantityTitle">
@@ -504,15 +505,20 @@
   <h2 id="salePhotoTitle" tabindex="-1" autofocus>Foto de la venta</h2>
   <p class="muted" id="salePhotoHint"></p>
   <fieldset class="photoFields">
+    <div id="salePhotoSelection" hidden>
+      <div id="photoFrame" tabindex="0" role="group" aria-label="Encuadre de la foto. Movela con las flechas."></div>
+      <p class="muted">Arrastrá la foto para moverla. Acercala con dos dedos o con la barra.</p>
+      <div class="photoZoomRow">
+        <label for="photoZoom">Acercar</label>
+        <input type="range" id="photoZoom" min="1" step="0.01" value="1"/>
+        <button type="button" class="ghost" id="btnClearSalePhoto">Quitar foto</button>
+      </div>
+    </div>
     <div class="photoSources"></div>
     <div class="photoMessage muted" role="status"></div>
     <div id="saleLotGallery">
       <h3>Fotos del lote</h3>
       <div id="saleLotOptions"></div>
-    </div>
-    <div id="salePhotoSelection" hidden>
-      <button type="button" id="salePhotoPreview" aria-label="Ampliar la foto elegida"></button>
-      <button type="button" class="ghost" id="btnClearSalePhoto">Quitar foto</button>
     </div>
   </fieldset>
   <div class="dialogActions">
@@ -601,4 +607,4 @@
   </div>
 </dialog>
 
-<script src="finance.js?v=22"></script><script src="storage.js?v=22"></script><script src="variants.js?v=22"></script><script src="photos.js?v=22"></script><script src="app.js?v=22"></script></body></html>
+<script src="finance.js?v=23"></script><script src="storage.js?v=23"></script><script src="variants.js?v=23"></script><script src="photos.js?v=23"></script><script src="app.js?v=23"></script></body></html>

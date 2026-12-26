@@ -1812,10 +1812,14 @@ async function saveVariants(event){
   }
 }
 
-function addColorPhoto(lot,color){
+function editColorPhoto(lot,color){
   // La miniatura confirma el guardado. Un aviso taparía los demás colores.
-  GastosPhotos.chooseColorPhoto({color,photos:lot.fotos,original:null,onSelect(foto){
-    commit(data=>changeLot(data,lot,{fotosColor:[...(lot.fotosColor??[]),{color,foto}]}));
+  const original=GastosVariants.colorPhoto(lot,color), photos=lot.fotosColor??[];
+  GastosPhotos.chooseColorPhoto({color,photos:lot.fotos,original,onSelect(foto){
+    if(foto===original) return;
+    const next=original?photos.map(entry=>entry.foto===original?{...entry,foto}:entry).filter(entry=>entry.foto)
+      :[...photos,{color,foto}];
+    commit(data=>changeLot(data,lot,{fotosColor:next.length?next:undefined}));
   }});
 }
 
@@ -2107,7 +2111,7 @@ function renderStockItem(lot){
       ${lot.ventas.length?"":'<button class="ghost" data-quantity>Ajustar cantidad</button><button class="ghost" data-delrent>Borrar</button>'}
     </div>`;
   li.querySelector(".productHeader").append(GastosPhotos.photoButton(lot.fotos,()=>openProductPhotos(lot)));
-  const variants=GastosVariants.stockList(lot,color=>addColorPhoto(lot,color));
+  const variants=GastosVariants.stockList(lot,color=>editColorPhoto(lot,color));
   if(variants) li.querySelector(".productHeader").after(variants);
   li.querySelector("[data-variants]").onclick=()=>openVariants(lot);
   li.querySelector("[data-edit-photos]").onclick=()=>openProductPhotos(lot);

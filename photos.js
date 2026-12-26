@@ -1,7 +1,7 @@
 (() => {
   "use strict";
 
-  const {photoLimit,photoMaxSide,photoMaxBytes}=GastosStorage;
+  const {photoLimit,photoMaxSide,photoMaxBytes,photoMaxZoom}=GastosStorage;
   const viewer=document.getElementById("photoViewer");
   const viewerImage=document.getElementById("viewerImage");
 
@@ -47,6 +47,19 @@
     return img;
   }
 
+  // El encuadre solo cambia la miniatura. La foto se guarda completa.
+  const centered={x:.5,y:.5,zoom:1};
+  function applyFraming(img,{x,y,zoom}){
+    const point=`${x*100}% ${y*100}%`;
+    img.style.objectPosition=img.style.transformOrigin=point;
+    img.style.transform=zoom>1?`scale(${zoom})`:"";
+  }
+  function thumbnail(photo,alt){
+    const img=photoImage(photo,alt);
+    if(photo.encuadre) applyFraming(img,photo.encuadre);
+    return img;
+  }
+
   // Los selectores y las listas se vuelven a dibujar al cambiar de producto.
   function releaseImages(root){
     for(const img of root.querySelectorAll('img[src^="blob:"]')) URL.revokeObjectURL(img.src);
@@ -58,7 +71,7 @@
     button.dataset.photos="";
     button.className="productPhotos";
     if(photos?.length){
-      button.append(photoImage(photos[0],""));
+      button.append(thumbnail(photos[0],""));
       button.setAttribute("aria-label","Ver o editar fotos del producto");
       const count=document.createElement("span");
       count.textContent=photos.length===1?"1 foto":photos.length+" fotos";
@@ -71,9 +84,14 @@
     return button;
   }
 
-  function viewPhoto(photos,index,setCover,title=""){
+  function viewPhoto(photos,index,setCover,{title="",onEdit=null}={}){
     const prev=document.getElementById("prevPhoto"), next=document.getElementById("nextPhoto");
-    const cover=document.getElementById("makeCover");
+    const cover=document.getElementById("makeCover"), edit=document.getElementById("editViewed");
+    edit.hidden=!onEdit;
+    edit.onclick=()=>{
+      viewer.close();
+      onEdit();
+    };
     function show(step){
       index=(index+step+photos.length)%photos.length;
       const label=title||"Foto "+(index+1)+" de "+photos.length;
@@ -124,7 +142,7 @@
     button.type="button";
     button.className="productPhotos";
     button.setAttribute("aria-label","Ampliar foto de la venta");
-    button.append(photoImage(photo,""));
+    button.append(thumbnail(photo,""));
     button.onclick=()=>viewPhoto([photo],0);
     return button;
   }
@@ -136,22 +154,98 @@
     const message=fields.querySelector(".photoMessage");
     const options=document.getElementById("saleLotOptions");
     const selection=document.getElementById("salePhotoSelection");
-    const preview=document.getElementById("salePhotoPreview");
+    const frame=document.getElementById("photoFrame");
+    const zoomInput=document.getElementById("photoZoom");
+    const pointers=new Map();
     const apply=document.getElementById("btnApplySalePhoto");
     let draft=null;
 
+    const clamp=(value,min,max)=>Math.min(max,Math.max(min,value));
+    // Tamaño de la foto cuando cubre justo el cuadro, sin acercar.
+    function covered(){
+      const img=frame.firstChild, side=frame.clientWidth;
+      const ratio=img?.naturalWidth/img?.naturalHeight||1;
+      return {side,x:side*Math.max(1,ratio),y:side*Math.max(1,1/ratio)};
+    }
+    function showFraming(){
+      if(frame.firstChild) applyFraming(frame.firstChild,draft.view);
+      zoomInput.value=draft.view.zoom;
+    }
+    function move(dx,dy){
+      const size=covered(), view=draft.view;
+      for(const [axis,delta] of [["x",dx],["y",dy]]){
+        const spare=size[axis]*view.zoom-size.side;
+        if(spare>1) view[axis]=clamp(view[axis]-delta/spare,0,1);
+      }
+      showFraming();
+    }
+    // Al acercar se mantiene lo que está en el medio del cuadro.
+    function setZoom(value){
+      const size=covered(), view=draft.view, next=clamp(value,1,photoMaxZoom);
+      for(const axis of ["x","y"]){
+        const before=size[axis]*view.zoom, after=size[axis]*next;
+        const middle=(size.side/2+view[axis]*(before-size.side))/before;
+        view[axis]=after-size.side>1?clamp((middle*after-size.side/2)/(after-size.side),0,1):.5;
+      }
+      view.zoom=next;
+      showFraming();
+    }
+    zoomInput.max=photoMaxZoom;
+    zoomInput.oninput=()=>setZoom(zoomInput.valueAsNumber);
+    frame.onpointerdown=event=>{
+      if(event.button||fields.disabled||pointers.size>1) return;
+      frame.setPointerCapture(event.pointerId);
+      pointers.set(event.pointerId,{x:event.clientX,y:event.clientY});
+    };
+    frame.onpointermove=event=>{
+      const last=pointers.get(event.pointerId);
+      if(!last||!draft?.photo) return;
+      const now={x:event.clientX,y:event.clientY};
+      const other=[...pointers].find(([id])=>id!==event.pointerId)?.[1];
+      pointers.set(event.pointerId,now);
+      if(other){
+        const before=Math.hypot(last.x-other.x,last.y-other.y), after=Math.hypot(now.x-other.x,now.y-other.y);
+        if(before>10&&after>10) setZoom(draft.view.zoom*after/before);
+      }
+      const share=other?.5:1;
+      move((now.x-last.x)*share,(now.y-last.y)*share);
+    };
+    frame.onpointerup=frame.onpointercancel=event=>pointers.delete(event.pointerId);
+    frame.onkeydown=event=>{
+      const step={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[event.key];
+      if(!step) return;
+      event.preventDefault();
+      move(...step.map(value=>value*frame.clientWidth*.04));
+    };
+    function framedPhoto(){
+      const {photo,view}=draft, saved=photo?.encuadre??centered;
+      const encuadre=Object.fromEntries(Object.entries(view).map(([key,value])=>[key,Math.round(value*1000)/1000]));
+      const same=other=>Object.keys(centered).every(key=>encuadre[key]===other[key]);
+      if(!photo||same(saved)) return photo;
+      return {id:crypto.randomUUID(),blob:photo.blob,...(same(centered)?{}:{encuadre})};
+    }
+
     function select(photo){
       draft.photo=photo;
+      draft.view={...(photo?.encuadre??centered)};
+      pointers.clear();
       message.textContent="";
-      releaseImages(preview);
-      preview.replaceChildren();
-      if(photo) preview.append(photoImage(photo,"Foto elegida"));
+      releaseImages(frame);
+      frame.replaceChildren();
+      if(photo){
+        const img=photoImage(photo,"");
+        img.loading="eager";
+        img.draggable=false;
+        frame.append(img);
+      }
+      showFraming();
       selection.hidden=!photo;
+      dialog.scrollTop=0;
       for(const button of options.children){
         button.setAttribute("aria-pressed",button.dataset.lotPhoto===photo?.id);
       }
       apply.disabled=!photo&&!draft.original;
-      apply.textContent=photo||!draft.original?"Usar foto":"Sin foto";
+      apply.textContent=!draft.original?"Usar foto":!photo?"Sin foto":photo===draft.original?"Guardar":"Usar foto";
     }
     bindSources(dialog,async input=>{
       const file=input.files[0], current=draft;
@@ -171,11 +265,10 @@
         if(current===draft) fields.disabled=false;
       }
     });
-    preview.onclick=()=>viewPhoto([draft.photo],0);
     document.getElementById("btnClearSalePhoto").onclick=()=>select(null);
     document.getElementById("btnCancelSalePhoto").onclick=()=>dialog.close();
     apply.onclick=()=>{
-      draft.onSelect(draft.photo);
+      draft.onSelect(framedPhoto());
       dialog.close();
     };
     dialog.onclose=()=>{
@@ -183,7 +276,8 @@
       draft=null;
       releaseImages(dialog);
       options.replaceChildren();
-      preview.replaceChildren();
+      frame.replaceChildren();
+      pointers.clear();
     };
 
     return ({title,hint,choices,original,onSelect})=>{
@@ -198,7 +292,7 @@
         const button=document.createElement("button");
         button.type="button";
         button.dataset.lotPhoto=photo.id;
-        button.append(photoImage(photo,alt));
+        button.append(thumbnail(photo,alt));
         if(label){
           const tag=document.createElement("span");
           tag.textContent=label;
@@ -209,6 +303,7 @@
       }
       select(original);
       dialog.showModal();
+      dialog.scrollTop=0;
     };
   }
 
@@ -227,7 +322,7 @@
   }
   function chooseColorPhoto({color,photos,original,onSelect}){
     openPicker({
-      title:"Foto del color",hint:color?`Elegí una foto de ${color}.`:"Elegí una foto de este color.",
+      title:"Foto del color",hint:color||"Elegí una foto de este color.",
       choices:lotChoices(photos),original,onSelect
     });
   }
@@ -252,7 +347,7 @@
       selected=photo;
       releaseImages(button);
       button.querySelector("img")?.remove();
-      if(photo) button.prepend(photoImage(photo,""));
+      if(photo) button.prepend(thumbnail(photo,""));
       button.querySelector("span").textContent=photo?"Cambiar":"Foto";
       button.setAttribute("aria-label",photo?"Cambiar foto de la venta":"Elegir foto de la venta");
     }
@@ -305,7 +400,7 @@
         const enlarge=document.createElement("button");
         enlarge.type="button";
         enlarge.className="photoPreview";
-        enlarge.append(photoImage(photo,"Ampliar foto "+(index+1)));
+        enlarge.append(thumbnail(photo,"Ampliar foto "+(index+1)));
         if(!index){
           const label=document.createElement("span");
           label.textContent="Portada";
@@ -375,5 +470,5 @@
     };
   }
 
-  globalThis.GastosPhotos={createEditor,photoButton,photoImage,viewPhoto,releaseImages,createSaleDetails,saleThumbnail,chooseColorPhoto};
+  globalThis.GastosPhotos={createEditor,photoButton,thumbnail,viewPhoto,releaseImages,createSaleDetails,saleThumbnail,chooseColorPhoto};
 })();

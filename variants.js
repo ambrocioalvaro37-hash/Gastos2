@@ -35,7 +35,7 @@
   }
   function fillPhoto(slot,photo){
     GastosPhotos.releaseImages(slot);
-    if(photo) slot.replaceChildren(GastosPhotos.photoImage(photo,""));
+    if(photo) slot.replaceChildren(GastosPhotos.thumbnail(photo,""));
     else slot.innerHTML='<svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg>';
   }
   function photoSlot(tag,photo){
@@ -67,7 +67,7 @@
   }
 
   // Lo que queda de cada color y talle, para la lista del inventario.
-  function stockList(lot,addPhoto){
+  function stockList(lot,editPhoto){
     const {items,sinDetallar}=variantStock(lot);
     if(!items.length) return null;
     const box=element("div","variantStock");
@@ -81,7 +81,9 @@
     },color=>{
       const photo=colorPhoto(lot,color), slot=photoSlot("button",photo);
       slot.setAttribute("aria-label",photo?`Ampliar foto de ${color}`:`Agregar foto de ${color}`);
-      slot.onclick=()=>photo?GastosPhotos.viewPhoto([photo],0,null,color):addPhoto(color);
+      slot.onclick=()=>photo
+        ?GastosPhotos.viewPhoto([photo],0,null,{title:color,onEdit:()=>editPhoto(color)})
+        :editPhoto(color);
       return slot;
     }));
     // Primero los colores que todavía se pueden vender.
