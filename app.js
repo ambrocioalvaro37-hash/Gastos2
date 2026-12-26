@@ -216,13 +216,17 @@ async function init(){
     saleDetailsDraft=null;
     editSaleDetails.reset();
   };
-  newVariants=GastosVariants.createEditor($("rentVariants"));
-  editVariants=GastosVariants.createEditor($("editVariants"));
+  newVariants=GastosVariants.createEditor($("rentVariants"),()=>newProductPhotos.photos);
+  editVariants=GastosVariants.createEditor($("editVariants"),()=>variantsDraft?.fotos??[]);
   $("variantsForm").onsubmit=saveVariants;
   $("variantsForm").oninput=()=>{$("variantsError").textContent="";};
   $("btnCancelVariants").onclick=()=>$("variantsDialog").close();
   $("variantsDialog").oncancel=event=>{if($("btnSaveVariants").disabled) event.preventDefault();};
-  $("variantsDialog").onclose=()=>{if(!$("variantsDialog").open) variantsDraft=null;};
+  $("variantsDialog").onclose=()=>{
+    if($("variantsDialog").open) return;
+    variantsDraft=null;
+    editVariants.reset();
+  };
   $("rentNew").open=!rentabilidad.length;
   $("rentNew").oninput=previewPurchase;
   $("rentQuantityInput").oninput=previewQuantity;
@@ -1794,17 +1798,25 @@ async function saveVariants(event){
   event.preventDefault();
   const lot=variantsDraft;
   if(!lot||$("btnSaveVariants").disabled) return;
-  const {items,total,error}=editVariants.read();
+  const {items,total,photos,error}=editVariants.read();
   if(error||(!total&&!lot.variantes)){
     $("variantsError").textContent=error||"Poné al menos un color o talle con su cantidad.";
     return;
   }
-  if(!total&&!confirm("¿Quitar el detalle de colores y talles de este producto? Las unidades y las ventas se mantienen.")) return;
+  if(!total&&!confirm("¿Quitar los colores, talles y fotos por color de este producto? Las unidades y las ventas se mantienen.")) return;
   const variantes=total?GastosFinance.variantsFromStock(items,lot.ventas):undefined;
-  if(await commit(data=>changeLot(data,lot,{variantes}),"btnSaveVariants","variantsError")){
+  const fotosColor=total&&photos.length?photos:undefined;
+  if(await commit(data=>changeLot(data,lot,{variantes,fotosColor}),"btnSaveVariants","variantsError")){
     $("variantsDialog").close();
     showToast("Colores y talles guardados");
   }
+}
+
+function addColorPhoto(lot,color){
+  // La miniatura confirma el guardado. Un aviso taparía los demás colores.
+  GastosPhotos.chooseColorPhoto({color,photos:lot.fotos,original:null,onSelect(foto){
+    commit(data=>changeLot(data,lot,{fotosColor:[...(lot.fotosColor??[]),{color,foto}]}));
+  }});
 }
 
 function validQuantity(n){
@@ -1859,6 +1871,7 @@ async function onSaveRent(){
   const detail=newVariants.read();
   if(detail.error){$("rentVariantsBox").open=true;showToast(detail.error,"error");return;}
   if(detail.total) item.variantes=GastosFinance.variantsFromStock(detail.items,[]);
+  if(detail.photos.length) item.fotosColor=detail.photos;
   const fotos=newProductPhotos.photos;
   if(fotos.length) item.fotos=fotos;
   newProductPhotos.locked=true;
@@ -2094,7 +2107,7 @@ function renderStockItem(lot){
       ${lot.ventas.length?"":'<button class="ghost" data-quantity>Ajustar cantidad</button><button class="ghost" data-delrent>Borrar</button>'}
     </div>`;
   li.querySelector(".productHeader").append(GastosPhotos.photoButton(lot.fotos,()=>openProductPhotos(lot)));
-  const variants=GastosVariants.stockList(lot);
+  const variants=GastosVariants.stockList(lot,color=>addColorPhoto(lot,color));
   if(variants) li.querySelector(".productHeader").after(variants);
   li.querySelector("[data-variants]").onclick=()=>openVariants(lot);
   li.querySelector("[data-edit-photos]").onclick=()=>openProductPhotos(lot);
@@ -2316,7 +2329,7 @@ function showBackupPreview(backup,current,mode){
   });
   const other=document.createElement("li");
   const photos=backup.rentabilidad?.reduce((sum,lot)=>
-    sum+(lot.fotos?.length||0)+(lot.ventas?.filter(sale=>sale.foto).length||0),0);
+    sum+(lot.fotos?.length||0)+(lot.fotosColor?.length||0)+(lot.ventas?.filter(sale=>sale.foto).length||0),0);
   if(photos){
     const line=document.createElement("li");
     line.textContent="Fotos de productos y ventas: "+photos;

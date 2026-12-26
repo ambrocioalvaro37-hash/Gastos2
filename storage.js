@@ -204,6 +204,12 @@
         item.fotos = [];
         for(const photo of lot.fotos) item.fotos.push(await exportPhoto(photo,field));
       }
+      if(lot.fotosColor){
+        item.fotosColor = [];
+        for(const entry of lot.fotosColor){
+          item.fotosColor.push({...entry,foto:await exportPhoto(entry.foto,"foto del color")});
+        }
+      }
       if(lot.ventas){
         item.ventas = [];
         for(const sale of lot.ventas){
@@ -244,6 +250,16 @@
     check(total<=units,field);
   }
 
+  function colorPhotos(value,field,units){
+    check(Array.isArray(value) && value.length<=units,field);
+    const seen = new Set();
+    for(const entry of value){
+      check(object(entry) && nonempty(entry.color) && !seen.has(entry.color),field);
+      seen.add(entry.color);
+      checkPhotoUrl(entry.foto,field);
+    }
+  }
+
   function rental(value,field,legacy){
     check(nonempty(value.nombre) && date(value.fechaCompra) && positive(value.costo) && currency(value.costoCurrency),field);
     if(Object.hasOwn(value,"fotos")){
@@ -251,6 +267,7 @@
       for(const photo of value.fotos) checkPhotoUrl(photo,`${field}, fotos`);
     }
     if(value.variantes!==undefined) variants(value.variantes,`${field}, colores y talles`,value.cantidad ?? 1);
+    if(value.fotosColor!==undefined) colorPhotos(value.fotosColor,`${field}, fotos por color`,value.cantidad ?? 1);
     // Older versions allowed a negative logistics adjustment. Preserve it on restore.
     check(optional(value.gastosLogisticos,Number.isFinite)
       && optional(value.costoArs,amount) && optional(value.costoUsd,amount),field);
@@ -429,6 +446,7 @@
       data.rentabilidad = data.rentabilidad.map(lot => {
         const item = {...lot};
         if(lot.fotos) item.fotos = lot.fotos.map(localPhoto);
+        if(lot.fotosColor) item.fotosColor = lot.fotosColor.map(entry => ({...entry,foto:localPhoto(entry.foto)}));
         if(lot.ventas) item.ventas = lot.ventas.map(sale => sale.foto===undefined ? sale
           : {...sale,foto:localPhoto(sale.foto)});
         return item;

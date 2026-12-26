@@ -30,8 +30,23 @@
     return first===second ? 0 : first-second;
   }
 
+  function colorPhoto(lot,color){
+    return (color&&lot.fotosColor?.find(entry=>sameText(entry.color,color))?.foto)||null;
+  }
+  function fillPhoto(slot,photo){
+    GastosPhotos.releaseImages(slot);
+    if(photo) slot.replaceChildren(GastosPhotos.photoImage(photo,""));
+    else slot.innerHTML='<svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg>';
+  }
+  function photoSlot(tag,photo){
+    const slot=element(tag,"colorPhoto");
+    if(tag==="button") slot.type="button";
+    fillPhoto(slot,photo);
+    return slot;
+  }
+
   // Una fila por color, en el orden en que se cargaron.
-  function rowsByColor(items,cell){
+  function rowsByColor(items,cell,slotFor=null){
     const colors=new Map();
     for(const item of items){
       const key=variantKey({color:item.color});
@@ -41,13 +56,18 @@
     return [...colors.values()].map(group=>{
       const row=element("li","variantRow"), sizes=element("div","variantSizes");
       sizes.append(...group.sort((a,b)=>bySize(a.talle,b.talle)).map(cell));
-      row.append(element("span","variantColor",group[0].color||(colors.size===1?"Por talle":"Sin color")),sizes);
+      const {color}=group[0];
+      if(slotFor&&color){
+        row.classList.add("has-photo");
+        row.append(slotFor(color));
+      }
+      row.append(element("span","variantColor",color||(colors.size===1?"Por talle":"Sin color")),sizes);
       return row;
     });
   }
 
   // Lo que queda de cada color y talle, para la lista del inventario.
-  function stockList(lot){
+  function stockList(lot,addPhoto){
     const {items,sinDetallar}=variantStock(lot);
     if(!items.length) return null;
     const box=element("div","variantStock");
@@ -58,6 +78,11 @@
       if(item.talle) tag.append(element("span","",item.talle)," ");
       tag.append(element("strong","",item.quedan?`×${item.quedan}`:"agotado"));
       return tag;
+    },color=>{
+      const photo=colorPhoto(lot,color), slot=photoSlot("button",photo);
+      slot.setAttribute("aria-label",photo?`Ampliar foto de ${color}`:`Agregar foto de ${color}`);
+      slot.onclick=()=>photo?GastosPhotos.viewPhoto([photo],0,null,color):addPhoto(color);
+      return slot;
     }));
     // Primero los colores que todavía se pueden vender.
     const soldOut=[...list.children].filter(row=>!row.querySelector(".variantTag:not(.is-out)"));
@@ -82,7 +107,7 @@
 
   let editors=0;
   // Se cargan las unidades que quedan. Las ya vendidas se suman al guardar.
-  function createEditor(container){
+  function createEditor(container,lotPhotos){
     const prefix=`variants${++editors}`;
     const sizesLabel=element("label","","Talles, separados por comas");
     const sizesInput=element("input");
@@ -169,7 +194,16 @@
       input.value=entry.color;
       const sizes=element("div","variantInputs");
       sizes.setAttribute("role","group");
-      const name=()=>sizes.setAttribute("aria-label",`Unidades de ${entry.color.trim()||"este color"}`);
+      const slot=photoSlot("button",entry.foto);
+      const name=()=>{
+        const label=entry.color.trim()||"este color";
+        sizes.setAttribute("aria-label",`Unidades de ${label}`);
+        slot.setAttribute("aria-label",`${entry.foto?"Cambiar":"Agregar"} foto de ${label}`);
+      };
+      slot.onclick=()=>GastosPhotos.chooseColorPhoto({
+        color:entry.color.trim(),photos:lotPhotos(),original:entry.foto??null,
+        onSelect(photo){entry.foto=photo;fillPhoto(slot,photo);name();}
+      });
       input.oninput=()=>{entry.color=input.value;name();};
       name();
       const remove=element("button","ghost variantRemove");
@@ -178,13 +212,14 @@
       remove.innerHTML='<svg class="icon" aria-hidden="true"><use href="#i-close"/></svg>';
       remove.onclick=()=>{
         colors.splice(colors.indexOf(entry),1);
+        GastosPhotos.releaseImages(block);
         block.remove();
         if(!colors.length) addBlock({color:"",values:new Map()});
         renderAllSizes();
         updateStatus();
         add.focus();
       };
-      head.append(input,remove);
+      head.append(slot,input,remove);
       renderSizes(sizes,entry);
       block.append(head,sizes);
       blocks.append(block);
@@ -195,6 +230,7 @@
 
     function reset(lot=null){
       colors=[];
+      GastosPhotos.releaseImages(blocks);
       blocks.replaceChildren();
       const items=lot ? variantStock(lot).items : [];
       soldKeys=new Set((lot?.ventas??[]).map(variantKey));
@@ -210,7 +246,7 @@
       const entries=new Map();
       for(const {color,talle,quedan} of known){
         const colorKey=variantKey({color}), sizeKey=variantKey({talle});
-        if(!entries.has(colorKey)) entries.set(colorKey,{color,values:new Map()});
+        if(!entries.has(colorKey)) entries.set(colorKey,{color,foto:lot&&colorPhoto(lot,color),values:new Map()});
         const {values}=entries.get(colorKey);
         if(!values.has(sizeKey)) values.set(sizeKey,{size:talle,value:quedan?String(quedan):""});
       }
@@ -222,7 +258,7 @@
 
     // Devuelve las unidades que quedan o explica qué falta corregir.
     function read(){
-      const items=[], names=new Set();
+      const items=[], photos=[], names=new Set();
       for(const entry of colors){
         const color=entry.color.trim().replace(/\s+/g," ");
         const cells=columns().map(size=>({
@@ -230,18 +266,19 @@
         }));
         if(cells.some(cell=>!valid(cell.quedan))) return {error:`Revisá las cantidades${color?` de ${color}`:""}. Tienen que ser números enteros.`};
         const filled=cells.filter(cell=>cell.quedan>0);
-        if(!color&&!filled.length) continue;
-        if(filled.some(cell=>!cell.color&&!cell.talle)) return {error:"Poné el nombre del color."};
+        if(!color&&!filled.length&&!entry.foto) continue;
+        if(!color&&entry.foto||filled.some(cell=>!cell.color&&!cell.talle)) return {error:"Poné el nombre del color."};
         if(!color&&colors.length>1) return {error:"Falta el nombre de un color."};
         const key=variantKey({color});
         if(names.has(key)) return {error:`${color} está cargado dos veces. Juntá sus cantidades.`};
         names.add(key);
         if(!filled.length&&!cells.some(cell=>soldKeys.has(variantKey(cell)))) return {error:`Poné cuántas unidades hay de ${color}, o quitá ese color.`};
         items.push(...filled);
+        if(entry.foto) photos.push({color,foto:entry.foto});
       }
       const total=items.reduce((acc,item)=>acc+item.quedan,0);
       if(total>limit) return {error:`Cargaste ${total} unidades y son ${limit}. Revisá las cantidades.`};
-      return {items,total};
+      return {items,total,photos};
     }
     reset();
     return {
@@ -285,6 +322,7 @@
       loose=0;
       picked=null;
       manual=!active;
+      GastosPhotos.releaseImages(list);
       list.replaceChildren();
       if(active){
         // Al editar una venta, sus unidades vuelven a estar disponibles.
@@ -295,7 +333,7 @@
         list.append(...rowsByColor(items,item=>button(
           [item.talle,`×${item.quedan}`].filter(Boolean).join(" "),
           `${describe(item)}, ${item.quedan===1?"queda 1":`quedan ${item.quedan}`}`,item.key,()=>select(item)
-        )));
+        ),lot.fotosColor?.length?color=>photoSlot("span",colorPhoto(lot,color)):null));
         const match=items.find(item=>item.key===wanted);
         const other=!match&&(wanted!==null||!!sale.id);
         if(loose||other){
@@ -321,5 +359,5 @@
     };
   }
 
-  globalThis.GastosVariants={createEditor,createPicker,stockList,describe};
+  globalThis.GastosVariants={createEditor,createPicker,stockList,describe,colorPhoto};
 })();

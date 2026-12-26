@@ -71,12 +71,12 @@
     return button;
   }
 
-  function viewPhoto(photos,index,setCover){
+  function viewPhoto(photos,index,setCover,title=""){
     const prev=document.getElementById("prevPhoto"), next=document.getElementById("nextPhoto");
     const cover=document.getElementById("makeCover");
     function show(step){
       index=(index+step+photos.length)%photos.length;
-      const label="Foto "+(index+1)+" de "+photos.length;
+      const label=title||"Foto "+(index+1)+" de "+photos.length;
       document.getElementById("viewerTitle").textContent=label;
       releaseImages(viewerImage);
       viewerImage.replaceChildren(photoImage(photos[index],label));
@@ -129,8 +129,8 @@
     return button;
   }
 
-  // Una venta guarda la imagen elegida, no la posición que ocupa en el lote.
-  function createSalePicker(){
+  // Una venta o un color guardan la imagen elegida, no la posición que ocupa en el lote.
+  function createPhotoPicker(){
     const dialog=document.getElementById("salePhotoDialog");
     const fields=dialog.querySelector("fieldset");
     const message=fields.querySelector(".photoMessage");
@@ -151,7 +151,7 @@
         button.setAttribute("aria-pressed",button.dataset.lotPhoto===photo?.id);
       }
       apply.disabled=!photo&&!draft.original;
-      apply.textContent=photo?"Usar foto":"Sin foto";
+      apply.textContent=photo||!draft.original?"Usar foto":"Sin foto";
     }
     bindSources(dialog,async input=>{
       const file=input.files[0], current=draft;
@@ -186,31 +186,51 @@
       preview.replaceChildren();
     };
 
-    return (photos,original,onSelect)=>{
+    return ({title,hint,choices,original,onSelect})=>{
       draft={original,onSelect};
+      document.getElementById("salePhotoTitle").textContent=title;
+      document.getElementById("salePhotoHint").textContent=hint;
       fields.disabled=false;
       releaseImages(options);
       options.replaceChildren();
-      document.getElementById("saleLotGallery").hidden=!photos.length;
-      photos.forEach((photo,index)=>{
+      document.getElementById("saleLotGallery").hidden=!choices.length;
+      for(const {photo,label,alt} of choices){
         const button=document.createElement("button");
         button.type="button";
         button.dataset.lotPhoto=photo.id;
-        button.append(photoImage(photo,index===0?"Portada del lote":"Foto "+(index+1)+" del lote"));
-        if(index===0){
+        button.append(photoImage(photo,alt));
+        if(label){
           const tag=document.createElement("span");
-          tag.textContent="Portada";
+          tag.textContent=label;
           button.append(tag);
         }
         button.onclick=()=>select(photo);
         options.append(button);
-      });
+      }
       select(original);
       dialog.showModal();
     };
   }
 
-  const chooseSalePhoto=createSalePicker();
+  const openPicker=createPhotoPicker();
+
+  function lotChoices(photos=[],colors=[]){
+    const choices=photos.map((photo,index)=>({
+      photo,label:index?"":"Portada",alt:index?"Foto "+(index+1)+" del lote":"Portada del lote"
+    }));
+    for(const {color,foto} of colors){
+      const same=choices.find(choice=>choice.photo.id===foto.id);
+      if(!same) choices.push({photo:foto,label:color,alt:"Foto de "+color});
+      else if(!same.label) same.label=color;
+    }
+    return choices;
+  }
+  function chooseColorPhoto({color,photos,original,onSelect}){
+    openPicker({
+      title:"Foto del color",hint:color?`Elegí una foto de ${color}.`:"Elegí una foto de este color.",
+      choices:lotChoices(photos),original,onSelect
+    });
+  }
 
   function createSaleDetails(container){
     container.append(document.getElementById("saleDetailFields").content.cloneNode(true));
@@ -219,8 +239,15 @@
     const size=container.querySelector("[data-sale-size]");
     const picker=GastosVariants.createPicker(container.querySelector(".variantPicker"),()=>{
       for(const input of [color,size]) input.closest("label").hidden=!picker?.manual;
+      suggestPhoto();
     });
-    let choices=[], selected=null;
+    let current={}, selected=null, chosen=false;
+    // La foto del color se propone sola, pero no reemplaza una elegida a mano.
+    function suggestPhoto(){
+      if(chosen) return;
+      const photo=picker.picked?GastosVariants.colorPhoto(current,picker.picked.color):null;
+      if(photo!==selected) setPhoto(photo);
+    }
     function setPhoto(photo){
       selected=photo;
       releaseImages(button);
@@ -229,10 +256,15 @@
       button.querySelector("span").textContent=photo?"Cambiar":"Foto";
       button.setAttribute("aria-label",photo?"Cambiar foto de la venta":"Elegir foto de la venta");
     }
-    button.onclick=()=>chooseSalePhoto(choices,selected,setPhoto);
+    button.onclick=()=>openPicker({
+      title:"Foto de la venta",hint:"Elegí la foto de la unidad vendida. La portada del lote se mantiene.",
+      choices:lotChoices(current.fotos,current.fotosColor),original:selected,
+      onSelect(photo){chosen=true;setPhoto(photo);}
+    });
     return {
       reset(lot={},sale={}){
-        choices=lot.fotos??[];
+        current=lot;
+        chosen=!!sale.id||!!sale.foto&&sale.foto.id!==GastosVariants.colorPhoto(lot,sale.color)?.id;
         color.value=sale.color??"";
         size.value=sale.talle??"";
         setPhoto(sale.foto??null);
@@ -343,5 +375,5 @@
     };
   }
 
-  globalThis.GastosPhotos={createEditor,photoButton,releaseImages,createSaleDetails,saleThumbnail};
+  globalThis.GastosPhotos={createEditor,photoButton,photoImage,viewPhoto,releaseImages,createSaleDetails,saleThumbnail,chooseColorPhoto};
 })();

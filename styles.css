@@ -1110,7 +1110,27 @@ body[data-storage="loading"] main{ visibility:hidden; }
   padding:7px 0;
 }
 .variantRow + .variantRow { border-top:1px solid var(--stroke); }
-.variantColor { font-size:14px; font-weight:650; }
+.variantRow.has-photo { grid-template-columns:52px minmax(0,1fr); gap:5px 12px; }
+.variantRow.has-photo .colorPhoto { grid-row:1/3; }
+.variantColor { min-width:0; overflow-wrap:anywhere; font-size:14px; font-weight:650; }
+.colorPhoto {
+  display:grid;
+  place-items:center;
+  overflow:hidden;
+  width:52px;
+  height:52px;
+  min-height:0;
+  padding:0;
+  border:1px dashed var(--stroke2);
+  border-radius:12px;
+  background:none;
+  color:var(--muted);
+}
+button.colorPhoto { color:var(--accent); border-color:var(--tint); background:var(--highlight); }
+.colorPhoto:has(img) { border-style:solid; }
+.colorPhoto img { display:block; width:100%; height:100%; object-fit:cover; }
+.colorPhoto .icon { width:20px; height:20px; }
+span.colorPhoto .icon { display:none; }
 .variantRow.is-out .variantColor { color:var(--muted); font-weight:500; }
 .variantSizes { display:flex; flex-wrap:wrap; gap:6px; }
 .variantTag {
@@ -1133,7 +1153,7 @@ body[data-storage="loading"] main{ visibility:hidden; }
 .variantPicker button.variantTag[aria-pressed="true"] { background:var(--accent); border-color:var(--accent); color:var(--ink); }
 .variantBlocks { display:grid; gap:10px; margin:12px 0; }
 .variantBlock { padding:10px; border:1px solid var(--stroke); border-radius:14px; }
-.variantHead { display:grid; grid-template-columns:minmax(0,1fr) 44px; gap:8px; }
+.variantHead { display:grid; grid-template-columns:52px minmax(0,1fr) 44px; align-items:center; gap:8px; }
 .variantHead .variantRemove { padding:0; border-color:transparent; color:var(--muted); }
 .variantInputs { display:grid; grid-template-columns:repeat(auto-fill,minmax(58px,1fr)); align-items:end; gap:8px; margin-top:10px; }
 .variantInputs label { margin:0; text-align:center; }
