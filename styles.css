@@ -31,6 +31,8 @@
   --good:#78efbb;
   --warning:#ffcc82;
   --danger:#ff96ad;
+  --in-stock:#62e58c;
+  --sold-out:#ff6468;
   --ease-out:cubic-bezier(.2,.7,.3,1);
   --radius:20px;
   --gutter:clamp(14px,4.45vw,24px);
@@ -1128,8 +1130,7 @@ body[data-storage="loading"] main{ visibility:hidden; }
   color:var(--muted);
 }
 button.colorPhoto { color:var(--accent); border-color:var(--tint); background:var(--highlight); }
-.colorPhoto:has(img) { border-style:solid; }
-.colorPhoto:has(img) { position:relative; }
+.colorPhoto:has(img) { position:relative; border-style:solid; }
 .colorPhoto img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
 .colorPhoto .icon { width:20px; height:20px; }
 span.colorPhoto .icon { display:none; }
@@ -1146,7 +1147,8 @@ span.colorPhoto .icon { display:none; }
   line-height:1.35;
 }
 .variantTag.is-out { background:none; border-color:var(--stroke); color:var(--muted); font-size:13px; }
-.variantTag.is-out strong { font-weight:500; }
+.variantTag strong span { color:var(--in-stock); }
+.variantTag.is-out strong { color:var(--sold-out); font-weight:600; }
 .variantNote { margin:0; padding:7px 0; color:var(--warning); font-size:13px; }
 .variantStock ul + .variantNote { border-top:1px solid var(--stroke); }
 .variantPicker { grid-column:1/-1; min-width:0; margin:0; padding:0; border:0; }

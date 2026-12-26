@@ -76,7 +76,9 @@
     list.append(...rowsByColor(items,item=>{
       const tag=element("span",item.quedan?"variantTag":"variantTag is-out");
       if(item.talle) tag.append(element("span","",item.talle)," ");
-      tag.append(element("strong","",item.quedan?`×${item.quedan}`:"agotado"));
+      const left=element("strong","",item.quedan?"×":"agotado");
+      if(item.quedan) left.append(element("span","",item.quedan));
+      tag.append(left);
       return tag;
     },color=>{
       const photo=colorPhoto(lot,color), slot=photoSlot("button",photo);
