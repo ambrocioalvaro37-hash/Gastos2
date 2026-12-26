@@ -5,7 +5,7 @@
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png"/>
 <link rel="apple-touch-icon" href="icon-192.png"/>
 <link rel="preload" href="fonts/dm-sans.woff2" as="font" type="font/woff2" crossorigin/>
-<link rel="stylesheet" href="styles.css?v=20"/>
+<link rel="stylesheet" href="styles.css?v=21"/>
 <title>Gastos ARS/USD</title>
 </head>
 <body data-storage="loading">
@@ -84,7 +84,7 @@
       <details><summary>¿Qué dólar usa cada gasto?</summary><p>Elegí compra o venta al cargar el gasto. La app conserva la cotización de esa fecha. Si falta, podés completarla desde Historial.</p></details>
       <details><summary>¿Dónde veo cuánto me queda?</summary><p>En Ingresos, el saldo acumulado suma tus ingresos y resta tus gastos hasta hoy, por moneda. En Dinero disponible manual podés indicar el saldo que tenés hoy.</p></details>
       <details><summary>¿Cómo vendo parte de un lote?</summary><p>En Stock, cargá la cantidad, el costo de toda la mercadería y el envío por separado. Tocá Vender y elegí las unidades y el precio de cada una. Sumá el cobro a Ingresos solo si todavía no lo registraste.</p></details>
-      <details><summary>¿Cómo agrego fotos a un producto?</summary><p>En Stock, tocá Fotos junto al producto. Usá la cámara o elegí imágenes de la galería. Tocá una foto para ampliarla y elegirla como portada. En Vender, elegí la foto de la unidad vendida, su color y su talle. Podés cambiarlos en Vendidos desde Editar detalle. Las fotos se guardan en tu dispositivo y en las copias de seguridad.</p></details>
+      <details><summary>¿Cómo agrego fotos a un producto?</summary><p>En Stock, tocá Agregar fotos o Editar fotos en el producto. Usá la cámara o elegí imágenes de la galería. Tocá una foto para ampliarla y elegirla como portada. En Vender, elegí la foto de la unidad vendida, su color y su talle. Podés cambiarlos en Vendidos desde Editar detalle. Las fotos se guardan en tu dispositivo y en las copias de seguridad.</p></details>
       <details><summary>¿Cómo guardo una copia?</summary><p>Tocá el ícono de perfil de arriba y elegí Exportar. Guardá el archivo en un lugar seguro para recuperar los datos desde Importar.</p></details>
     </div>
   </dialog>
@@ -345,6 +345,10 @@
         <div><label for="rentCosto">Costo del lote sin envío</label><input type="number" min="0.01" step="0.01" inputmode="decimal" id="rentCosto" placeholder="0,00"/></div>
         <div class="rentWide"><label for="rentGastos">Envío y logística del lote en ARS (opcional)</label><input type="number" min="0" step="0.01" inputmode="decimal" id="rentGastos" placeholder="0,00"/></div>
       </div>
+      <details class="moreBars" id="rentVariantsBox">
+        <summary>Colores y talles (opcional)</summary>
+        <div id="rentVariants" class="variantEditor"></div>
+      </details>
       <div id="rentPhotos"></div>
       <div class="muted" id="rentUnitPreview" aria-live="polite">El costo y la logística se reparten entre todas las unidades.</div>
       <button class="rent" id="btnSaveRent">Guardar producto</button>
@@ -469,7 +473,25 @@
   </form>
 </dialog>
 
+<dialog class="card rentDialog" id="variantsDialog" aria-labelledby="variantsTitle">
+  <h2 id="variantsTitle" tabindex="-1" autofocus>Colores y talles</h2>
+  <strong id="variantsName"></strong>
+  <p class="muted" id="variantsHint"></p>
+  <form id="variantsForm" novalidate>
+    <div id="editVariants" class="variantEditor"></div>
+    <p id="variantsError" class="muted dialogStatus" role="alert"></p>
+    <div class="dialogActions">
+      <button type="button" class="ghost" id="btnCancelVariants">Cancelar</button>
+      <button class="primary" id="btnSaveVariants">Guardar</button>
+    </div>
+  </form>
+</dialog>
+
 <template id="saleDetailFields">
+  <fieldset class="variantPicker" hidden>
+    <legend>Color y talle vendido</legend>
+    <ul></ul>
+  </fieldset>
   <button type="button" class="salePhotoSlot" data-sale-photo aria-haspopup="dialog" aria-controls="salePhotoDialog">
     <svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg>
     <span>Foto</span>
@@ -579,4 +601,4 @@
   </div>
 </dialog>
 
-<script src="finance.js?v=20"></script><script src="storage.js?v=20"></script><script src="photos.js?v=20"></script><script src="app.js?v=20"></script></body></html>
+<script src="finance.js?v=21"></script><script src="storage.js?v=21"></script><script src="variants.js?v=21"></script><script src="photos.js?v=21"></script><script src="app.js?v=21"></script></body></html>

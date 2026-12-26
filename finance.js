@@ -155,6 +155,43 @@ const GastosFinance = (() => {
     return lot;
   }
 
+  // Compares «Marrón» and «marron » as the same colour or size.
+  function variantKey({ color, talle }) {
+    return [color, talle].map(value => (value ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+      .trim().replace(/\s+/g, " ").toLowerCase()).join("\n");
+  }
+
+  // Each variant keeps the units bought. What is left comes from the sales, so undoing one restocks it.
+  function variantStock(lot) {
+    const soldByVariant = new Map();
+    let left = lot.cantidad;
+    for (const sale of lot.ventas) {
+      const key = variantKey(sale);
+      soldByVariant.set(key, (soldByVariant.get(key) ?? 0) + sale.cantidad);
+      left -= sale.cantidad;
+    }
+    const items = (lot.variantes ?? []).map(({ color, talle, cantidad }) => {
+      const key = variantKey({ color, talle });
+      const quedan = Math.max(0, cantidad - (soldByVariant.get(key) ?? 0));
+      left -= quedan;
+      return { color, talle, cantidad, key, quedan };
+    });
+    // Negative when the variants list more units than the lot has.
+    return { items, sinDetallar: left };
+  }
+
+  function variantsFromStock(entries, sales) {
+    const variants = new Map();
+    const add = ({ color = "", talle = "" }, cantidad) => {
+      const key = variantKey({ color, talle });
+      if (!variants.has(key)) variants.set(key, { color, talle, cantidad: 0 });
+      variants.get(key).cantidad += cantidad;
+    };
+    for (const entry of entries) add(entry, entry.quedan);
+    for (const sale of sales) if (sale.color || sale.talle) add(sale, sale.cantidad);
+    return [...variants.values()].filter(variant => variant.cantidad > 0);
+  }
+
   // A link can prepare the first sale of a matching ARS lot, never modify it.
   function saleDraft(params, lots, incomes) {
     const { producto, compra, fecha, descripcion } = params;
@@ -317,6 +354,7 @@ const GastosFinance = (() => {
 
   return Object.freeze({
     convert, normalizeExpense, normalizeIncome, normalizeRent, normalizeLot, lotShare, saleDraft, profit, monthly,
+    variantKey, variantStock, variantsFromStock,
     balanceOnDate, availableMoney, accumulated, historicalBlueQuote
   });
 })();

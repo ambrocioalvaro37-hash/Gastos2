@@ -1095,6 +1095,58 @@ body[data-storage="loading"] main{ visibility:hidden; }
   #rentVendidosList .actions button { flex:1; padding-inline:5px; font-size:12px; }
 }
 
+/* Colores y talles */
+@media (max-width:700px) {
+  #rentInventarioList .actions .rent { flex:1 0 100%; }
+  #rentInventarioList .actions .ghost { flex:1 1 auto; }
+}
+.variantStock ul, .variantPicker ul { margin:0; padding:0; list-style:none; }
+.variantStock { padding:4px 12px; border:1px solid var(--stroke); border-radius:12px; background:var(--bg0); }
+.variantRow {
+  display:grid;
+  grid-template-columns:minmax(0,2fr) minmax(0,3fr);
+  align-items:center;
+  gap:10px;
+  padding:7px 0;
+}
+.variantRow + .variantRow { border-top:1px solid var(--stroke); }
+.variantColor { font-size:14px; font-weight:650; }
+.variantRow.is-out .variantColor { color:var(--muted); font-weight:500; }
+.variantSizes { display:flex; flex-wrap:wrap; gap:6px; }
+.variantTag {
+  width:auto;
+  padding:4px 10px;
+  border:1px solid transparent;
+  border-radius:10px;
+  background:var(--highlight);
+  color:var(--text);
+  font-size:14px;
+  line-height:1.35;
+}
+.variantTag.is-out { background:none; border-color:var(--stroke); color:var(--muted); font-size:13px; }
+.variantTag.is-out strong { font-weight:500; }
+.variantNote { margin:0; padding:7px 0; color:var(--warning); font-size:13px; }
+.variantStock ul + .variantNote { border-top:1px solid var(--stroke); }
+.variantPicker { grid-column:1/-1; min-width:0; margin:0; padding:0; border:0; }
+.variantPicker legend { padding:0; margin-bottom:4px; color:var(--muted); font-size:13px; font-weight:600; }
+.variantPicker button.variantTag { min-width:52px; padding:9px 12px; border-color:var(--stroke2); background:var(--bg0); }
+.variantPicker button.variantTag[aria-pressed="true"] { background:var(--accent); border-color:var(--accent); color:var(--ink); }
+.variantBlocks { display:grid; gap:10px; margin:12px 0; }
+.variantBlock { padding:10px; border:1px solid var(--stroke); border-radius:14px; }
+.variantHead { display:grid; grid-template-columns:minmax(0,1fr) 44px; gap:8px; }
+.variantHead .variantRemove { padding:0; border-color:transparent; color:var(--muted); }
+.variantInputs { display:grid; grid-template-columns:repeat(auto-fill,minmax(58px,1fr)); align-items:end; gap:8px; margin-top:10px; }
+.variantInputs label { margin:0; text-align:center; }
+.variantInputs input { margin-top:4px; padding-inline:4px; text-align:center; }
+.variantAdd { color:var(--accent); }
+.variantStatus { margin:10px 0 0; color:var(--muted); font-size:14px; font-weight:600; }
+.variantStatus.is-complete { color:var(--good); }
+.variantStatus.is-over { color:var(--danger); }
+#rentVariantsBox { margin-top:12px; }
+#rentVariants { padding-bottom:8px; }
+#variantsHint { margin:6px 0 14px; }
+#variantsTitle:focus { outline:none; }
+
 /* Toasts */
 #toastContainer{
   position:fixed; left:50%; bottom:var(--dock-space); transform:translateX(-50%);

@@ -217,6 +217,9 @@
     const button=container.querySelector("[data-sale-photo]");
     const color=container.querySelector("[data-sale-color]");
     const size=container.querySelector("[data-sale-size]");
+    const picker=GastosVariants.createPicker(container.querySelector(".variantPicker"),()=>{
+      for(const input of [color,size]) input.closest("label").hidden=!picker?.manual;
+    });
     let choices=[], selected=null;
     function setPhoto(photo){
       selected=photo;
@@ -233,12 +236,18 @@
         color.value=sale.color??"";
         size.value=sale.talle??"";
         setPhoto(sale.foto??null);
+        picker.reset(lot,sale);
       },
+      // Unidades que se pueden vender de lo elegido, o null si solo limita el lote.
+      get available(){return picker.available;},
+      get missing(){return picker.missing;},
+      get picked(){return picker.picked;},
       read(){
-        const details={};
+        const details={}, variant=picker.picked;
+        const name=variant?variant.color:color.value.trim(), talle=variant?variant.talle:size.value.trim();
         if(selected) details.foto=selected;
-        if(color.value.trim()) details.color=color.value.trim();
-        if(size.value.trim()) details.talle=size.value.trim();
+        if(name) details.color=name;
+        if(talle) details.talle=talle;
         return details;
       }
     };

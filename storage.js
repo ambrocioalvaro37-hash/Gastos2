@@ -229,12 +229,28 @@
     };
   }
 
+  function variants(value,field,units){
+    check(Array.isArray(value),field);
+    const seen = new Set();
+    let total = 0;
+    for(const entry of value){
+      check(object(entry) && text(entry.color) && text(entry.talle)
+        && (nonempty(entry.color) || nonempty(entry.talle)) && quantity(entry.cantidad),field);
+      const key = JSON.stringify([entry.color,entry.talle]);
+      check(!seen.has(key),field);
+      seen.add(key);
+      total += entry.cantidad;
+    }
+    check(total<=units,field);
+  }
+
   function rental(value,field,legacy){
     check(nonempty(value.nombre) && date(value.fechaCompra) && positive(value.costo) && currency(value.costoCurrency),field);
     if(Object.hasOwn(value,"fotos")){
       check(Array.isArray(value.fotos) && value.fotos.length<=photoLimit,`${field}, fotos`);
       for(const photo of value.fotos) checkPhotoUrl(photo,`${field}, fotos`);
     }
+    if(value.variantes!==undefined) variants(value.variantes,`${field}, colores y talles`,value.cantidad ?? 1);
     // Older versions allowed a negative logistics adjustment. Preserve it on restore.
     check(optional(value.gastosLogisticos,Number.isFinite)
       && optional(value.costoArs,amount) && optional(value.costoUsd,amount),field);

@@ -17,6 +17,7 @@ let snapshot=null, editingExpense=null, editingIncome=null, editingEvent=null, e
 let conversionDraft=null, backupDraft=null, availableDraft=null, quantityDraft=null, saleSource=null;
 let newProductPhotos, editProductPhotos, photoDraft=null;
 let newSaleDetails, editSaleDetails, saleDetailsDraft=null;
+let newVariants, editVariants, variantsDraft=null;
 let calCurrent=new Date(); calCurrent.setDate(1);
 let calSelectedISO=todayISO();
 let monthGroup="category";
@@ -215,6 +216,13 @@ async function init(){
     saleDetailsDraft=null;
     editSaleDetails.reset();
   };
+  newVariants=GastosVariants.createEditor($("rentVariants"));
+  editVariants=GastosVariants.createEditor($("editVariants"));
+  $("variantsForm").onsubmit=saveVariants;
+  $("variantsForm").oninput=()=>{$("variantsError").textContent="";};
+  $("btnCancelVariants").onclick=()=>$("variantsDialog").close();
+  $("variantsDialog").oncancel=event=>{if($("btnSaveVariants").disabled) event.preventDefault();};
+  $("variantsDialog").onclose=()=>{if(!$("variantsDialog").open) variantsDraft=null;};
   $("rentNew").open=!rentabilidad.length;
   $("rentNew").oninput=previewPurchase;
   $("rentQuantityInput").oninput=previewQuantity;
@@ -1705,6 +1713,11 @@ function stock(lot){
 }
 function changeLot(data,previous,changes){
   const next=GastosFinance.normalizeLot({...previous,...changes});
+  // Puede quedar igual que antes, pero nunca detallar más unidades de las que hay.
+  const loose=GastosFinance.variantStock(next).sinDetallar;
+  if(loose<0&&loose<GastosFinance.variantStock(previous).sinDetallar){
+    throw new Error("No quedan tantas unidades de ese color y talle.");
+  }
   changeRecord(data,"rentabilidad",previous,next);
 }
 
@@ -1765,6 +1778,35 @@ async function saveSaleDetails(){
   }
 }
 
+function openVariants(lot){
+  variantsDraft=lot;
+  $("variantsName").textContent=lot.nombre;
+  $("variantsError").textContent="";
+  const left=stock(lot);
+  $("variantsHint").textContent=lot.ventas.length
+    ?`Cargá lo que tenés ahora: ${left===1?"queda 1 unidad":`quedan ${left} unidades`}. Lo vendido no se cuenta.`
+    :`Repartí ${left===1?"la unidad":`las ${left} unidades`} del lote.`;
+  editVariants.limit=left;
+  editVariants.reset(lot);
+  $("variantsDialog").showModal();
+}
+async function saveVariants(event){
+  event.preventDefault();
+  const lot=variantsDraft;
+  if(!lot||$("btnSaveVariants").disabled) return;
+  const {items,total,error}=editVariants.read();
+  if(error||(!total&&!lot.variantes)){
+    $("variantsError").textContent=error||"Poné al menos un color o talle con su cantidad.";
+    return;
+  }
+  if(!total&&!confirm("¿Quitar el detalle de colores y talles de este producto? Las unidades y las ventas se mantienen.")) return;
+  const variantes=total?GastosFinance.variantsFromStock(items,lot.ventas):undefined;
+  if(await commit(data=>changeLot(data,lot,{variantes}),"btnSaveVariants","variantsError")){
+    $("variantsDialog").close();
+    showToast("Colores y talles guardados");
+  }
+}
+
 function validQuantity(n){
   return Number.isSafeInteger(n)&&n>0;
 }
@@ -1798,6 +1840,7 @@ function purchaseFields(){
 }
 function previewPurchase(){
   const fields=purchaseFields();
+  newVariants.limit=fields.cantidad;
   $("rentUnitPreview").innerHTML=validQuantity(fields.cantidad)&&fields.costo>0&&fields.gastosLogisticos>=0
     ?purchaseCosts(GastosFinance.normalizeLot({...fields,costoFrozen:availableQuote("venta"),ventas:[]}))
     :"El costo y la logística se reparten entre todas las unidades.";
@@ -1813,6 +1856,9 @@ async function onSaveRent(){
   const item=GastosFinance.normalizeLot({
     id:crypto.randomUUID(),nombre,fechaCompra,...fields,costoFrozen:availableQuote("venta"),ventas:[]
   });
+  const detail=newVariants.read();
+  if(detail.error){$("rentVariantsBox").open=true;showToast(detail.error,"error");return;}
+  if(detail.total) item.variantes=GastosFinance.variantsFromStock(detail.items,[]);
   const fotos=newProductPhotos.photos;
   if(fotos.length) item.fotos=fotos;
   newProductPhotos.locked=true;
@@ -1820,6 +1866,8 @@ async function onSaveRent(){
   newProductPhotos.locked=false;
   if(saved){
     newProductPhotos.reset();
+    newVariants.reset();
+    $("rentVariantsBox").open=false;
     $("rentNombre").value="";$("rentCosto").value="";$("rentGastos").value="";$("rentCantidad").value="1";
     previewPurchase();
     $("rentNew").open=false;
@@ -1850,9 +1898,15 @@ async function saveQuantity(event){
     $("rentQuantityStatus").textContent="Poné una cantidad entera mayor a cero.";
     return;
   }
+  const detailed=(previous.variantes??[]).reduce((sum,variant)=>sum+variant.cantidad,0);
+  if(cantidad<detailed){
+    $("rentQuantityStatus").textContent=`Hay ${detailed} unidades cargadas por color y talle. Corregilas primero en «Colores y talles».`;
+    return;
+  }
   if(await commit(data=>changeLot(data,previous,{cantidad}),"btnSaveQuantity","rentQuantityStatus")){
     if(sellingItem===previous){
       sellingItem=rentabilidad.find(lot=>lot.id===previous.id);
+      newSaleDetails.reset(sellingItem,newSaleDetails.read());
       previewSale();
     }
     $("rentQuantityDialog").close();
@@ -1918,9 +1972,11 @@ function saleFields(){
 function previewSale(){
   const lot=sellingItem;
   if(!lot) return;
-  const sale=saleFields(), available=stock(lot);
+  const sale=saleFields(), left=stock(lot), picked=newSaleDetails.picked;
+  const available=Math.min(left,newSaleDetails.available??left);
   $("rentVentaCantidad").max=available;
-  $("rentVentaStock").textContent=available===1?"1 unidad disponible":available+" unidades disponibles";
+  $("rentVentaStock").textContent=(available===1?"1 unidad disponible":available+" unidades disponibles")
+    +(picked?` de ${GastosVariants.describe(picked)}`:"");
   $("rentSingleHint").hidden=lot.cantidad!==1;
   $("rentVentaStatus").textContent="";
   const duplicate=ingresos.some(i=>matchesIncome(sale,i));
@@ -1940,7 +1996,7 @@ function previewSale(){
   box.innerHTML=`<div>Total a cobrar <strong>${formatAmount(sale.precioVentaCurrency,sale.precioVenta)}</strong></div>
     <div>Costo <span>${formatAmount(lot.costoCurrency,part.costo)}</span></div>
     <div>Logística <span>${formatAmount("ARS",part.gastosLogisticos)}</span></div>
-    <div>Stock restante <span>${available-sale.cantidad}</span></div>
+    <div>Stock restante <span>${left-sale.cantidad}</span></div>
     <div>Ganancia <span class="${financialClass(gain)}">${pending?"Falta cotización":formatAmount("ARS",gain)}</span></div>`;
 }
 async function onConfirmVenta(){
@@ -1948,6 +2004,15 @@ async function onConfirmVenta(){
   if(!lot) return;
   const sale={...saleFields(),...newSaleDetails.read(),id:crypto.randomUUID()};
   const status=$("rentVentaStatus");
+  if(newSaleDetails.missing){
+    status.textContent="Elegí qué color y talle vendiste.";
+    return;
+  }
+  const available=newSaleDetails.available;
+  if(available!==null&&sale.cantidad>available){
+    status.textContent=`${available===1?"Queda 1 unidad":`Quedan ${available} unidades`} de esa opción. Si vendiste varios colores o talles, registrá una venta por cada uno.`;
+    return;
+  }
   if(!validQuantity(sale.cantidad)||sale.cantidad>stock(lot)){
     status.textContent="Revisá la cantidad y el stock disponible.";
     return;
@@ -2024,9 +2089,15 @@ function renderStockItem(lot){
     </details>
     <div class="actions">
       <button class="rent" data-vender>Vender</button>
+      <button class="ghost" data-variants>${lot.variantes?.length?"Colores y talles":"Agregar colores y talles"}</button>
+      <button class="ghost" data-edit-photos>${lot.fotos?.length?"Editar fotos":"Agregar fotos"}</button>
       ${lot.ventas.length?"":'<button class="ghost" data-quantity>Ajustar cantidad</button><button class="ghost" data-delrent>Borrar</button>'}
     </div>`;
   li.querySelector(".productHeader").append(GastosPhotos.photoButton(lot.fotos,()=>openProductPhotos(lot)));
+  const variants=GastosVariants.stockList(lot);
+  if(variants) li.querySelector(".productHeader").after(variants);
+  li.querySelector("[data-variants]").onclick=()=>openVariants(lot);
+  li.querySelector("[data-edit-photos]").onclick=()=>openProductPhotos(lot);
   li.querySelector("details").open=lot.costoArs===null||lot.costoUsd===null;
   li.querySelector("[data-vender]").onclick=()=>startVenta(lot);
   if(!lot.ventas.length){
